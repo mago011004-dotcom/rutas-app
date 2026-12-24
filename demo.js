@@ -7,7 +7,7 @@
   window.DEMO = async (accion, a) => {
     if (accion === 'calendario') return { lista, cuando: Date.now() };
     if (accion === 'datos') return JSON.parse(JSON.stringify(docs));
-    if (accion === 'guardar') { a.cambios.forEach(c => { docs[c.ruta] = c.fundir ? { ...docs[c.ruta], ...c.v } : c.v; }); return true; }
+    if (accion === 'guardar') { a.cambios.forEach(c => { const v = docs[c.ruta]; docs[c.ruta] = c.mas ? { ...v, ...c.v, pagos: [...(v?.pagos || []), ...c.mas].filter(p => !c.menos.some(x => x.ts === p.ts)) } : c.fundir ? { ...v, ...c.v } : c.v; }); return true; }
     if (accion === 'matriz') return a.pares.map((p, i) => ({ m: 5000 + i * 900, s: 700 + i * 90 }));
     if (accion === 'buscar') return [];
     throw { code: 'sin_mapa_en_ejemplo' };

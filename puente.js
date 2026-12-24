@@ -2,8 +2,10 @@
    Ofrece las mismas funciones de datos, calendario y mapas que usa la pantalla,
    con copia en el teléfono y cola de cambios para cuando no hay señal. */
 (() => {
-  const get = k => { try { return JSON.parse(localStorage.getItem('r_' + k)); } catch (e) { return null; } };
-  const set = (k, v) => { try { localStorage.setItem('r_' + k, JSON.stringify(v)); } catch (e) {} };
+  const demo = new URLSearchParams(location.search).has('demo');
+  const pre = demo ? 'demo_r_' : 'r_'; /* los datos inventados no se mezclan con los reales */
+  const get = k => { try { return JSON.parse(localStorage.getItem(pre + k)); } catch (e) { return null; } };
+  const set = (k, v) => { try { localStorage.setItem(pre + k, JSON.stringify(v)); } catch (e) {} };
 
   /* El enlace de instalación trae #u=<servidor>&k=<clave>; se guarda y se borra de la barra */
   const h = new URLSearchParams(location.hash.slice(1));
@@ -11,7 +13,6 @@
     set('cx', { u: h.get('u'), k: h.get('k') });
     history.replaceState(null, '', location.pathname + location.search);
   }
-  const demo = new URLSearchParams(location.search).has('demo');
   const cx = () => get('cx');
   const valida = u => /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u);
 
@@ -20,8 +21,13 @@
     const c = cx();
     if (!c || !valida(c.u)) throw { code: 'sin_conexion_configurada' };
     /* text/plain evita la consulta previa (CORS) que Apps Script no contesta */
-    const r = await fetch(c.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ clave: c.k, accion, args }) });
-    const j = await r.json();
+    /* Con señal muy débil la petición se puede quedar colgada: se corta y se reintenta */
+    const corte = new AbortController(), reloj = setTimeout(() => corte.abort(), accion === 'matriz' ? 90000 : 30000);
+    let j;
+    try {
+    const r = await fetch(c.u, { signal: corte.signal, method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ clave: c.k, accion, args }) });
+    j = await r.json();
+    } finally { clearTimeout(reloj); }
     if (!j.ok) throw { code: j.error };
     return j.r;
   }
@@ -35,7 +41,16 @@
     for (const [k, v] of Object.entries(c)) r[k] = v && typeof v === 'object' && !Array.isArray(v) && r[k] && typeof r[k] === 'object' ? fundir(r[k], v) : v;
     return r;
   };
-  const aplicar = c => { docs[c.ruta] = c.fundir && docs[c.ruta] ? fundir(docs[c.ruta], c.v) : c.v; };
+  /* Igual que conPagos_ en el servidor: suma o quita pagos uno por uno */
+  const conPagos = (viejo, c) => {
+    const r = fundir(viejo || {}, c.v), unicos = l => [...new Map(l.map(p => [p.ts, p])).values()];
+    r.borrados = unicos([...(r.borrados || []), ...(c.menos || [])]);
+    const fuera = new Set(r.borrados.map(p => p.ts));
+    r.pagos = unicos([...(viejo?.pagos || []), ...(c.mas || [])]).filter(p => !fuera.has(p.ts)).sort((a, b) => a.ts - b.ts);
+    r.updated = Math.max(viejo?.updated || 0, c.v.updated || 0);
+    return r;
+  };
+  const aplicar = c => { if (c.mas || c.menos) { docs[c.ruta] = conPagos(docs[c.ruta], c); return; } docs[c.ruta] = c.fundir && docs[c.ruta] ? fundir(docs[c.ruta], c.v) : c.v; };
   const foto = o => {
     if (o.doc) {
       const v = docs[o.ruta];
@@ -51,30 +66,36 @@
   });
   const estadoCola = () => dispatchEvent(new CustomEvent('cola', { detail: cola.length }));
 
+  let serie = 0, espera = 5000;
   async function enviar() {
     if (enviando || !cola.length) return;
     enviando = true;
     const lote = cola.slice(0, 20);
     try {
-      await pedir('guardar', { cambios: lote });
+      const r = await pedir('guardar', { cambios: lote });
+      if (r && r.rechazados && r.rechazados.length) dispatchEvent(new CustomEvent('rechazado', { detail: r.rechazados }));
+      serie++; espera = 5000;
       cola = cola.slice(lote.length);
       set('cola', cola);
-    } catch (e) {}
+    } catch (e) { espera = Math.min(espera * 2, 60000); }
     enviando = false;
     estadoCola();
-    if (cola.length && navigator.onLine) setTimeout(enviar, 5000);
+    if (cola.length && navigator.onLine) setTimeout(enviar, espera);
   }
   async function bajar() {
     await enviar();
-    const r = await pedir('datos', {});
+    let r, antes, n = 0;
+    /* si un cambio terminó de subir mientras bajaban los datos, esa copia ya es vieja */
+    do { antes = serie; r = await pedir('datos', {}); } while (antes !== serie && ++n < 3);
     docs = r;
     cola.forEach(aplicar); /* lo que aún no sube manda sobre lo descargado */
     set('docs', docs);
     fresco = true;
     avisar();
+    dispatchEvent(new CustomEvent('sincronizado'));
   }
-  function escribir(ruta, v, unir) {
-    const c = { ruta, v: clon(v), fundir: unir };
+  function escribir(ruta, v, unir, pagos) {
+    const c = { ruta, v: clon(v), fundir: unir, ...(pagos ? clon(pagos) : {}) };
     aplicar(c);
     cola.push(c);
     set('docs', docs);
@@ -84,7 +105,7 @@
   }
   const oir = (ruta, doc, cb) => { const o = { ruta, doc, cb }; oyentes.push(o); setTimeout(avisar, 0); };
   const db = {
-    doc: ruta => ({ onSnapshot: cb => oir(ruta, true, cb), set: v => escribir(ruta, v, false), update: v => escribir(ruta, v, true) }),
+    doc: ruta => ({ onSnapshot: cb => oir(ruta, true, cb), set: v => escribir(ruta, v, false), update: v => escribir(ruta, v, true), cobro: (v, mas, menos) => escribir(ruta, v, true, { mas, menos }) }),
     collection: ruta => ({ onSnapshot: cb => oir(ruta, false, cb) })
   };
 

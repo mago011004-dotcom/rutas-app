@@ -1,3 +1,4 @@
+const VERSION='2.0',VERSION_FECHA='23 dic 2026'; /* debe ser igual a la de sw.js */
 const CALS=['todos'];
 const DEF={kmL:7,precio:28.8,flex:180,casa:1,colchon:5,antes:60,despues:60,entInf:20,recInf:25,entAud:30,recAud:20,audDesde:'09:00',audHasta:'12:00',huecoCasa:90,cadena:1};
 const LABELS={kmL:'Km por litro (estimado)',precio:'Gasolina, $ por litro',flex:'Ruta B: puedo proponer adelantar entregas hasta (min)',colchon:'Colchón antes de la hora (min)',antes:'Puedo entregar antes (min)',despues:'Puedo recoger después (min)',entInf:'Instalar inflable (min)',recInf:'Recoger inflable (min)',entAud:'Instalar audio (min)',recAud:'Recoger audio (min)',audDesde:'Audio día siguiente, desde',audHasta:'Audio día siguiente, hasta',huecoCasa:'Pasar a casa si sobran (min)',cadena:'Un combo de cada tipo: recogerlo antes de volver a entregarlo (1 sí, 0 no)'};
@@ -7,13 +8,14 @@ const stkSrc=j=>({E:STK.ent,R:STK.rec})[j.kind];
 const stkHtml=j=>`<span class="stk" role="img" aria-label="${j.kind==='E'?'Entrega':'Recoger'}"><img alt="" src="${stkSrc(j)}"></span>`;
 
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const ls={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const lsPre=window.puente.demo?'demo_':'';
+const ls={get(k){try{return JSON.parse(localStorage.getItem(lsPre+k))}catch(e){return null}},set(k,v){try{localStorage.setItem(lsPre+k,JSON.stringify(v))}catch(e){}}};
 const mins=s=>{const [h,m]=String(s).split(':').map(Number);return h*60+(m||0)};
 const hhmm=m=>{m=Math.round(m);const d=((m%1440)+1440)%1440;return String(Math.floor(d/60)).padStart(2,'0')+':'+String(d%60).padStart(2,'0')};
 const dur=m=>{m=Math.round(m);return m<60?m+' min':Math.floor(m/60)+' h '+String(m%60).padStart(2,'0')};
 const isoDay=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
 const dayLabel=s=>new Date(s+'T12:00:00').toLocaleDateString('es-MX',{weekday:'short',day:'numeric',month:'short'});
-const clock=ts=>new Date(ts).toLocaleTimeString('es-MX',{hour:'2-digit',minute:'2-digit',hour12:false});
+const clock=ts=>{const d=new Date(ts);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
 
 let S={events:[],cfg:{...DEF},homeAddr:'',places:{},legs:{},coords:{},found:{},tried:new Set(),busy:false,dbLoaded:false,mcp:null,logs:{},win:{},day:null,route:'B',target:null,db:null,dbReady:false};
 S.logs=ls.get('logs')||{};
@@ -61,6 +63,7 @@ function payInfo(desc){
 }
 const pagos=ev=>S.cobros[ev]?.pagos||[];
 const owed=j=>j.pay.due==null?null:Math.round((j.pay.due-pagos(j.ev).reduce((t,p)=>t+p.monto,0))*100)/100;
+const faltaCon=(j,list)=>j.pay.due==null?0:Math.round((j.pay.due-list.reduce((t,p)=>t+p.monto,0))*100)/100;
 const delivered=ev=>!!S.cobros[ev]?.entregado||Object.values(S.logs).some(l=>(l.marks||[]).some(m=>m.type==='llegue'&&m.to===ev+'_E'));
 const blocked=()=>false;
 const isPending=ev=>!!S.cobros[ev]?.pendiente;
@@ -76,7 +79,7 @@ function payBox(j,noForm){
   const noData=p.total==null&&p.due==null;
     if(pick&&settled)return `<div class="pay">${head}<div class="ok">Pagado completo · total ${money(p.total)}</div>${paidRows(j)}</div>`;
   if(pick&&!delivered(j.ev))return `<div class="pay">${head}<div class="sub">${noData?'Sin datos de pago en el calendario.':'Total '+money(p.total)+'. El cobro se registra en la entrega.'}</div></div>`;
-  const sums=noData?'<div class="sub">Sin datos de pago en el calendario.</div>':`<div class="sums"><div><span>Total</span><b>${money(p.total)}</b></div><div><span>Anticipo</span><b>${money(p.anticipo)}</b></div><div><span>${pagos(j.ev).length?'Falta':'Me paga'}</span><b>${money(left==null?null:Math.max(0,left))}</b></div></div>`;
+  const sums=noData?'<div class="sub">Sin datos de pago en el calendario.</div>':`<div class="cuanto"><span>${pagos(j.ev).length?'Falta':'Me paga'}</span><b>${money(left==null?null:Math.max(0,left))}</b></div><div class="sub">Total ${money(p.total)} · Anticipo ${money(p.anticipo)}</div>`;
   const pend=!settled&&(isPending(j.ev)||pick)?`<div class="pend">Pago pendiente${left!=null?': '+money(left):''}</div>`:'';
   const form=settled?'<div class="ok">Pagado completo</div>':noForm?'':cobroForm(j,left,!pick);
   return `<div class="pay ${left>0?'owed':''}">${head}${sums}${p.note?`<div class="warn">${esc(p.note)}</div>`:''}${pend}${paidRows(j)}${form}</div>`;
@@ -90,9 +93,9 @@ function estancia(j){
 }
 function finishBox(j){
   const id=esc(j.id),R=j.kind==='R';
-  if(doneJ(j)){const p=pagos(j.ev),last=p[p.length-1];const how=isPending(j.ev)?'pago pendiente':last?(last.forma==='efectivo'?'efectivo':'transferencia'):'ya estaba pagado';const debe=R&&isPending(j.ev)&&owed(j)>0?`<p class="alert">No te han pagado ${money(owed(j))} y ya recogiste.</p>`:'';return `<div class="fin"><span class="ok">${R?'Recogido ✓'+(isPending(j.ev)?' · pago pendiente':''):'Terminado ✓ · '+how}</span>${punctHtml(j)}${estancia(j)}<button type="button" data-reopen="${id}">Deshacer</button>${debe}</div>`}
+  if(doneJ(j)){const p=pagos(j.ev),last=p[p.length-1];const how=isPending(j.ev)?'falta '+money(owed(j)):last?(last.forma==='efectivo'?'efectivo':'transferencia'):'ya estaba pagado';const debe=R&&isPending(j.ev)&&owed(j)>0?`<p class="alert">No te han pagado ${money(owed(j))} y ya recogiste.</p>`:'';return `<div class="fin"><span class="ok">${R?'Recogido ✓'+(isPending(j.ev)?' · pago pendiente':''):'Terminado ✓ · '+how}</span>${punctHtml(j)}${estancia(j)}<button type="button" data-reopen="${id}">Deshacer</button>${debe}</div>`}
   const left=owed(j);
-  if(left>0)return `<div class="fin cobro">${S.alertPago===j.id?`<p class="alert">Ya recogiste y ${esc(j.name)} no te ha pagado ${money(left)}. Anota cómo te pagó o “Queda pendiente”.</p>`:''}<p class="sub">${R?'Al recoger':'Al terminar'}: ¿cómo te pagó? Falta ${money(left)}.</p><input inputmode="decimal" aria-label="Cantidad cobrada" value="${left}"><button type="button" data-fin="${id}" data-forma="efectivo">Efectivo</button><button type="button" data-fin="${id}" data-forma="transferencia">Transferencia</button><button type="button" class="pendbtn" data-fin="${id}" data-forma="pendiente">Queda pendiente</button></div>`;
+  if(left>0)return `<div class="fin cobro">${S.alertPago===j.id?`<p class="alert">Ya recogiste y ${esc(j.name)} no te ha pagado ${money(left)}. Anota cómo te pagó o “Queda pendiente”.</p>`:''}<p class="preg">¿Cómo te pagó? Faltan ${money(left)}</p><input inputmode="decimal" aria-label="Cantidad cobrada" value="${left}"><button type="button" data-fin="${id}" data-forma="efectivo">Efectivo</button><button type="button" data-fin="${id}" data-forma="transferencia">Transferencia</button><button type="button" class="pendbtn" data-fin="${id}" data-forma="pendiente">Queda pendiente</button></div>`;
   return `<div class="fin cobro"><button type="button" class="hecho" data-fin="${id}" data-forma="pagado">${R?'Recogido · terminar':left==null?'Terminar':'Ya estaba pagado · terminar'}</button></div>`;
 }
 const refMs=j=>{const m=view.refs?.[j.id]??j.sched;return new Date(j.date+'T00:00').getTime()+m*60000};
@@ -119,9 +122,14 @@ function saveCobro(j,list,extra={}){
   const p=j.pay,old=S.cobros[j.ev]||{};
   const rec={negocio:j.biz||old.negocio||'Saltimbanqui',cliente:j.name,equipo:j.gear,fechaEvento:j.eventDate,renta:p.renta,traslado:p.traslado,total:p.total,anticipo:p.anticipo,restaSegunNota:p.due,pendiente:old.pendiente||null,entregado:old.entregado||null,devuelto:old.devuelto||null,recogido:old.recogido||null,refEntrega:old.refEntrega||null,refRecogida:old.refRecogida||null,...extra,pagos:list,updated:Date.now()};
   if(p.due!=null&&p.due-list.reduce((t,x)=>t+x.monto,0)<=0.005)rec.pendiente=null;
+  /* Se manda solo lo que cambió, para no pisar lo que anotó el otro teléfono */
+  const antes=old.pagos||[],mas=list.filter(p=>!antes.some(x=>x.ts===p.ts)),menos=antes.filter(p=>!list.some(x=>x.ts===p.ts));
+  const {pagos:_,...cambio}=rec;
+  for(const k of ['pendiente','entregado','devuelto','recogido','refEntrega','refRecogida'])if((old[k]||null)===rec[k])delete cambio[k];
+  if(old.borrados||menos.length)rec.borrados=[...(old.borrados||[]),...menos];
   S.cobros={...S.cobros,[j.ev]:rec};
   ls.set('cobros',S.cobros);
-  chain=chain.then(async()=>{if(!S.db)throw 0;await S.db.doc('cobros/'+j.ev).set(rec);flash('')}).catch(()=>flash('Cobro guardado solo en este teléfono. Se reintentará con el siguiente cobro de esta renta.'));
+  chain=chain.then(async()=>{if(!S.db)throw 0;await S.db.doc('cobros/'+j.ev).cobro(cambio,mas,menos);flash('')}).catch(()=>flash('Cobro guardado solo en este teléfono. Se reintentará con el siguiente cobro de esta renta.'));
 }
 const addPay=(j,monto,forma)=>saveCobro(j,[...pagos(j.ev),{ts:Date.now(),monto,forma}]);
 
@@ -182,14 +190,17 @@ function withDistances(stops){
   }
   return{ready:ready.sort((a,b)=>a.sched-b.sched),missing,pairs};
 }
-function renderCapture(pairs){
+const esAprox=j=>!!j.geo?.aprox&&!parseCoords(j.loc)&&!(S.fijos||{})[j.place||j.tmp];
+function renderCapture(pairs,aprox=[]){
   const box=$('capture');
   if(box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return;
   const need=new Map();for(const p of pairs.values())for(const x of [p.a,p.b])if(!S.coords[x.place])need.set(x.place,x);
   const gmaps=q=>'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(q);
-  const points=[...need.values()].map(x=>{const k=esc(x.place),c=S.found[x.place];return `<div style="margin-top:12px"><div><b>Punto de ${esc(x.name)}</b></div><div class="sub">${esc(x.maps)}</div><div class="win" style="grid-template-columns:1fr auto"><label>Pega coordenadas o liga larga de Google Maps<input id="co_${k}" placeholder="20.0000, -100.0000"></label><button type="button" data-point="${k}">Guardar</button></div><div class="row" style="margin-top:6px"><a class="link" target="_blank" rel="noopener" href="${gmaps(x.maps)}">Abrir en Google Maps</a><button type="button" data-search="${k}" data-q="${esc(x.maps)}">Buscar con Google Maps</button></div>${c?(c.length?c.map(r=>`<div class="note" style="margin-top:6px">${esc(r.label)}<div class="row" style="margin-top:4px"><a class="link" target="_blank" rel="noopener" href="${gmaps(r.lat+','+r.lng)}">Ver punto</a><button type="button" data-use="${k}" data-lat="${r.lat}" data-lng="${r.lng}">Es aquí, usar</button></div></div>`).join(''):'<div class="warn">Google Maps no encontró la dirección exacta. Pega las coordenadas.</div>'):''}</div>`}).join('');
+  const punto=x=>{const k=esc(x.place),c=S.found[x.place];return `<div style="margin-top:12px"><div><b>Punto de ${esc(x.name)}</b></div><div class="sub">${esc(x.maps)}</div><div class="win" style="grid-template-columns:1fr auto"><label>Pega coordenadas o liga larga de Google Maps<input id="co_${k}" placeholder="20.0000, -100.0000"></label><button type="button" data-point="${k}">Guardar</button></div><div class="row" style="margin-top:6px"><a class="link" target="_blank" rel="noopener" href="${gmaps(x.maps)}">Abrir en Google Maps</a><button type="button" data-search="${k}" data-q="${esc(x.maps)}">Buscar con Google Maps</button></div>${c?(c.length?c.map(r=>`<div class="note" style="margin-top:6px">${esc(r.label)}<div class="row" style="margin-top:4px"><a class="link" target="_blank" rel="noopener" href="${gmaps(r.lat+','+r.lng)}">Ver punto</a><button type="button" data-use="${k}" data-lat="${r.lat}" data-lng="${r.lng}">Es aquí, usar</button></div></div>`).join(''):'<div class="warn">Google Maps no encontró la dirección exacta. Pega las coordenadas.</div>'):''}</div>`};
+  const points=[...need.values()].map(punto).join('');
+  const dudas=[...new Map(aprox.map(j=>[j.place||j.tmp,{...j,place:j.place||j.tmp}])).values()].filter(x=>!need.has(x.place));
   const auto=points?'':'<button type="button" id="recalc" style="margin-top:8px">Calcular con Google Maps</button>';
-  const html=pairs.size&&S.homeAddr?`<details open><summary>Faltan ${pairs.size} distancia${pairs.size>1?'s':''}</summary><p class="sub">Con el punto de cada lugar, Google Maps calcula todos los tramos.</p>${points}${auto}<details style="margin-top:10px"><summary class="sub">Escribir kilómetros y minutos a mano</summary>${[...pairs].map(([k,p])=>`<div style="margin-top:12px"><div><b>${esc(p.a.name)} ↔ ${esc(p.b.name)}</b></div><div class="win" style="grid-template-columns:1fr 1fr auto"><label>Km<input inputmode="decimal" id="km_${esc(k)}"></label><label>Minutos<input inputmode="numeric" id="mn_${esc(k)}"></label><button type="button" data-leg="${esc(k)}">Guardar</button></div><a class="link" style="margin-top:6px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(p.a.maps)}&destination=${encodeURIComponent(p.b.maps)}">Ver tramo en Maps</a></div>`).join('')}</details></details>`:'';
+  const html=(pairs.size&&S.homeAddr?`<details open><summary>Faltan ${pairs.size} distancia${pairs.size>1?'s':''}</summary><p class="sub">Con el punto de cada lugar, Google Maps calcula todos los tramos.</p>${points}${auto}<details style="margin-top:10px"><summary class="sub">Escribir kilómetros y minutos a mano</summary>${[...pairs].map(([k,p])=>`<div style="margin-top:12px"><div><b>${esc(p.a.name)} ↔ ${esc(p.b.name)}</b></div><div class="win" style="grid-template-columns:1fr 1fr auto"><label>Km<input inputmode="decimal" id="km_${esc(k)}"></label><label>Minutos<input inputmode="numeric" id="mn_${esc(k)}"></label><button type="button" data-leg="${esc(k)}">Guardar</button></div><a class="link" style="margin-top:6px" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&origin=${encodeURIComponent(p.a.maps)}&destination=${encodeURIComponent(p.b.maps)}">Ver tramo en Maps</a></div>`).join('')}</details></details>`:'')+(dudas.length?`<details><summary>Corregir ubicación aproximada (${dudas.length})</summary><p class="sub">Google Maps no encontró el punto exacto. Pídele su ubicación al cliente y pégala aquí; las distancias se recalculan solas.</p>${dudas.map(punto).join('')}</details>`:'');
   if(box.dataset.html!==html){box.dataset.html=html;box.innerHTML=html}
 }
 function saveLeg(k){
@@ -211,9 +222,12 @@ function saveMap(patch){
   chain=chain.then(()=>S.db&&S.db.doc('config/mapa').update(patch)).catch(()=>flash('No se pudo guardar. Vuelve a intentarlo con señal.'));
 }
 function savePoint(k,c){
-  S.coords={...S.coords,[k]:c};delete S.found[k];S.tried.clear();
+  S.coords={...S.coords,[k]:c};S.fijos={...S.fijos,[k]:c};delete S.found[k];S.tried.clear();
+  /* las distancias medidas con el punto anterior ya no sirven */
+  const viejas=Object.fromEntries(Object.keys(S.legs).filter(x=>x.split('-').includes(k)&&S.legs[x]&&!S.legs[x].manual).map(x=>[x,null]));
+  S.legs={...S.legs,...viejas};
   if(document.activeElement)document.activeElement.blur();
-  flash('');saveMap({coords:{[k]:c}});render();
+  flash('');saveMap({coords:{[k]:c},legs:viejas});render();
 }
 const payloadOf=r=>{const p=r.payload;if(typeof p!=='string')return p;try{return JSON.parse(p)}catch(e){return null}};
 const mapError=e=>{return 'Google Maps no respondió. Intenta de nuevo o captura a mano.';const c=e&&e.code;return c==='needs_reauth'||c==='server_not_connected'||c==='selection_required'?'Conecta o reconecta Google Maps en Configuración → Conectores.':c==='approval_required'||c==='not_in_manifest'||c==='consent_required'?'Permite que esta página use Google Maps (menú de permisos).':'Google Maps no respondió. Intenta de nuevo o captura a mano.'};
@@ -228,7 +242,7 @@ async function autoLegs(stops){
     const lote=need.slice(0,60),res=await window.puente.pares(lote.map(([a,b])=>({a:S.coords[a],b:S.coords[b]}))),add={};
     lote.forEach(([a,b],n)=>{const x=res[n];if(x)add[a+'-'+b]={km:Math.round(x.m/100)/10,min:Math.round(x.s/60),src:'google'}});
     if(Object.keys(add).length){S.legs={...S.legs,...add};saveMap({legs:add});flash('')}else flash('Google Maps no devolvió distancias para esos puntos.');
-  }catch(e){flash(mapError(e))}
+  }catch(e){flash(mapError(e));setTimeout(()=>{S.tried.delete(sig);render()},60000)}
   S.busy=false;render();
 }
 async function searchPoint(k,q,btn){
@@ -381,10 +395,11 @@ function togglePause(){
   const next=openPause(last)?closePauses(list,now):[...list.slice(0,-1),{...last,pauses:[...(last.pauses||[]),{desde:now}]}];
   S.logs[S.day]={marks:next,updated:now};S.gate=null;saveLog(S.day);render();
 }
-function addMark(m){
+/* Se guarda de inmediato (el iPhone puede dormir la app al abrir Maps); luego=true solo aplaza el repintado */
+function addMark(m,luego){
   const arr=[...closePauses(marks(),m.ts),m];
   S.logs[S.day]={marks:arr,updated:Date.now()};
-  saveLog(S.day);render();
+  saveLog(S.day);if(luego)setTimeout(render,0);else render();
 }
 const realToday=()=>isoDay(new Date());
 const canStart=()=>S.day===realToday()||(!!S.estado.prueba&&S.sim===S.day);
@@ -399,7 +414,15 @@ function pendBox(stops){
   const list=Object.keys(S.cobros).filter(ev=>isPending(ev)&&!stops.some(j=>j.ev===ev)).map(jobFor).filter(j=>j&&owed(j)!==0);
   return list.length?`<div class="pay owed"><div class="pend">Pagos pendientes de otros días</div>${list.map(j=>`<div><b>${esc(j.name)}</b> · ${esc(j.gear)} · ${esc(dayLabel(j.eventDate))} · falta ${money(owed(j))}</div>${paidRows(j)}${cobroForm(j,owed(j),false)}`).join('')}</div>`:'';
 }
-function flash(t){$('msg').textContent=t;$('msg').hidden=!t}
+/* tipos: 'ojo' (se queda hasta tocarlo o cobrar), 'red' y 'cal' (se quitan al reconectar), '' normal */
+let msgTipo='';
+function flash(t,tipo=''){
+  if(!t&&tipo!=='todo'&&msgTipo)return;
+  if(t&&msgTipo==='ojo'&&tipo!=='ojo'&&tipo!=='')return;
+  msgTipo=t?tipo:'';$('msg').textContent=t;$('msg').hidden=!t;
+}
+const quita=tipo=>{if(msgTipo===tipo)flash('','todo')};
+$('msg').addEventListener('click',()=>flash('','todo'));
 
 const hm=t=>hhmm(t).replace(/^0/,'');
 const lista=a=>a.length<2?a.join(''):a.slice(0,-1).join(', ')+' y '+a[a.length-1];
@@ -419,6 +442,7 @@ function renderHora(r,A,B,moved){
   const lateNames=r.steps.filter(s=>s.late>0).map(s=>s.j.name);
   let lead=isB?`<b>Ruta B, óptima</b> (${r.km.toFixed(0)} km`+(A&&A.km-r.km>=1?` contra ${A.km.toFixed(0)} de la agenda`:'')+'; '+(moved.length?`hay que pedir cambio de hora a ${moved.length===1?'1 cliente':moved.length+' clientes'}`:'nadie tiene que cambiar de hora')+' y '+(lateNames.length?`llegas tarde con ${lista(lateNames)}`:'no llegas tarde a ninguno')+'):'
     :`<b>Ruta A, como está agendada</b> (${r.km.toFixed(0)} km; ${lateNames.length?'llegas tarde con '+lista(lateNames):'no llegas tarde a ninguno'}):`;
+  lead+=` <span class="sub">Gasolina: ${(r.km/S.cfg.kmL).toFixed(1)} L ≈ $${(r.km/S.cfg.kmL*S.cfg.precio).toFixed(0)}.</span>`;
   const rows=[];
   const c0=cargaDe(groups[0]);
   rows.push([r.start,'','Sales de casa'+(c0?' con '+esc(c0):'')]);
@@ -531,14 +555,14 @@ function render(){
   if(!stops.length){
     view={order:[],names:{},pauses:new Set()};$('routes').innerHTML='';$('capture').innerHTML='';$('capture').dataset.html='';
     $('advice').innerHTML=noHourBox()+pendBox([]);$('list').innerHTML=`<p class="note">${S.day===today?'Hoy no tienes entregas ni recolecciones.':'Sin entregas ni recolecciones ese día.'} Arriba puedes consultar los siguientes días.</p>`;
-    $('horaBox').hidden=true;$('mapaBox').hidden=true;$('msgsBox').hidden=true;renderBar(null);renderStats(jobs);renderSemana(jobs);renderDinero(jobs);return;
+    $('plan').hidden=true;$('msgsBox').hidden=true;renderBar(null);renderStats(jobs);renderSemana(jobs);renderDinero(jobs);return;
   }
   const routed=stops.filter(j=>!j.solo),solos=stops.filter(j=>j.solo);
   const {ready,missing,pairs}=withDistances(routed);
   for(const j of stops){const k=j.place||j.tmp;if(!S.coords[k]){const c=parseCoords(j.loc)||j.geo;if(c)S.coords={...S.coords,[k]:c}}}
     const cerrado=routed.length&&routed.every(doneJ);
   if(cerrado)pairs.clear()
-  renderCapture(pairs);
+  renderCapture(pairs,cerrado?[]:routed.filter(esAprox));
   if(pairs.size)autoLegs(routed);
   const home=!!Number(S.cfg.casa);
   const asBooked=ready.map(j=>j.accepted?{...j,from:j.orig[0],to:j.orig[1],custom:false}:j);
@@ -546,20 +570,24 @@ function render(){
   const A=ready.length?simulate(asBooked,{home}):null,bo=ready.length?bestOrder(flex,home):null,B=bo?simulate(bo,{home}):null;
   const moved=B?B.steps.filter(isMoved):[];
   const gas=r=>r.km/S.cfg.kmL;
-  const card=(k,title,r,extra)=>r&&ready.length?`<button type="button" class="route" data-route="${k}" aria-pressed="${S.route===k}"><i>${title}</i><b>${r.km.toFixed(0)} km</b><span>${dur(r.drive)} manejando</span><span>${gas(r).toFixed(1)} L ≈ $${(gas(r)*S.cfg.precio).toFixed(0)}</span><span>${hhmm(r.start)} a ${hhmm(r.end)}</span>${extra}</button>`:'';
+  const card=(k,title,r,extra)=>r&&ready.length?`<button type="button" class="route" data-route="${k}" aria-pressed="${S.route===k}"><i>${title}</i><b>${r.km.toFixed(0)} km</b><span>${dur(r.drive)} · $${(gas(r)*S.cfg.precio).toFixed(0)}</span><span>${hhmm(r.start)} a ${hhmm(r.end)}</span>${extra}</button>`:'';
   const same=A&&B&&A.steps.map(s=>s.j.id).join()===B.steps.map(s=>s.j.id).join();
   const diff=A&&B?A.km-B.km:0;
-  const saving=diff>=1?`<span class="ok">Ahorras ${diff.toFixed(0)} km · $${(diff/S.cfg.kmL*S.cfg.precio).toFixed(0)}</span>`:same?'<span>Sin mejora: tu orden ya es el mejor</span>':'<span class="ok">Mejora los horarios</span>';
-  $('routes').innerHTML=card('A','A · Como está agendada',A,A?.late?'<span class="warn">Llegas tarde '+dur(A.late)+'</span>':'')+card('B','B · Óptima',B,(B?.late?'<span class="warn">Llegas tarde '+dur(B.late)+'</span>':saving)+(moved.length?`<span>Requiere mover ${moved.length} cliente${moved.length>1?'s':''}</span>`:''));
+  const saving=diff>=1?`<span class="ok">Ahorras ${diff.toFixed(0)} km · $${(diff/S.cfg.kmL*S.cfg.precio).toFixed(0)}</span>`:same?'<span>Mismo orden que A</span>':'<span class="ok">Mejora los horarios</span>';
+  $('routes').innerHTML=card('A','A · Agendada',A,A?.late?'<span class="warn">Llegas tarde '+dur(A.late)+'</span>':'')+card('B','B · Óptima',B,(B?.late?'<span class="warn">Llegas tarde '+dur(B.late)+'</span>':saving)+(moved.length?`<span>Requiere mover ${moved.length} cliente${moved.length>1?'s':''}</span>`:''));
   const r=S.route==='A'?A:B;
   renderHora(r,A,B,moved);renderMapa(A,B);renderMsgs(r);
   let adv=[];
+  const enRuta=canStart()&&marks().length>0,pk0=S.day+'|'+enRuta;
+  $('plan').hidden=!r;$('plan').classList.toggle('compacto',enRuta);
+  if(S.planKey!==pk0){S.planKey=pk0;$('plan').open=!enRuta}
+  if(r)$('planSum').textContent=`Ruta ${S.route} · ${r.km.toFixed(0)} km · terminas ${hhmm(r.end)}`;
   if(missing.length&&!cerrado)adv.push(`<div class="note warn">Falta calcular distancias de: ${missing.map(j=>esc(j.name)+' ('+hhmm(j.sched)+')').join(', ')}. No entran en los totales hasta capturarlas abajo o pedir “actualiza rutas”.</div>`);
   if(r?.load)adv.push(`<div class="note warn">${esc(r.load)}.</div>`);
   if(r){
     const other=x=>x&&simulate(x.steps.map(s=>s.j),{home:!home});
     const oa=other(A),ob=other(B);
-    adv.unshift(`<div class="row days" role="group" aria-label="Huecos largos"><button type="button" data-gap="1" aria-pressed="${home}">En huecos regreso a casa</button><button type="button" data-gap="0" aria-pressed="${!home}">Espero en la zona</button></div>${oa&&ob?`<div class="leg">${home?'Esperando en la zona':'Regresando a casa'} serían: A ${oa.km.toFixed(0)} km, B ${ob.km.toFixed(0)} km.</div>`:''}`);
+    $('huecos').innerHTML=(`<p class="sub">En huecos largos</p><div class="dos" role="group" aria-label="Huecos largos"><button type="button" data-gap="1" aria-pressed="${home}">Regreso a casa</button><button type="button" data-gap="0" aria-pressed="${!home}">Espero en la zona</button></div>${oa&&ob?`<div class="leg">${home?'Esperando en la zona':'Regresando a casa'} serían: A ${oa.km.toFixed(0)} km, B ${ob.km.toFixed(0)} km.</div>`:''}`);
   }
   const ofDay=[...new Map(stops.map(j=>[j.ev,j])).values()];
   const due=ofDay.reduce((t,j)=>t+Math.max(0,owed(j)||0),0);
@@ -584,7 +612,9 @@ function render(){
     const win=j.show||[j.from,j.to];
     const flag=s&&S.route==='B'&&isMoved(s)?`<div class="warn">Por confirmar: agendado ${hhmm(origT(j))}, propuesto ${hhmm(Math.floor(s.arrive/5)*5)}</div>`:S.route==='B'&&j.accepted?`<div class="ok">Cliente aceptó las ${hhmm(j.from)}</div>`:'';
     const k=order.indexOf(j),fin=doneJ(j),now=!!cur&&cur.id===j.id;
-    html.push(`<article id="c_${esc(j.id)}" class="stop c${k%10} ${fin?'done':''} ${fin&&isPending(j.ev)?'debe':''} ${now?'now':''}"><div class="top"><span class="time"><span class="num">${k+1}</span>${s?hhmm(s.arrive):hhmm(j.sched)}</span><div class="side">${fin?`<span class="tag fin">${j.kind==='E'?'Entregado ✓':'Recogido ✓'}</span>`:(now?'<span class="tag ahora">Ahora</span>':'')+stkHtml(j)}</div></div><div class="name">${esc(j.name)}</div><span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span>${payBox(j,live)}<div class="addr">${esc(j.full||j.maps)}</div>${j.note?`<details data-note="${esc(j.id)}" ${openNote.includes(j.id)?'open':''}><summary class="sub">Ver nota completa del evento</summary><div class="nota">${esc(j.note)}</div></details>`:''}<div class="sub">Ventana de ${j.kind==='E'?'entrega':'recolección'} ${hhmm(win[0])} a ${hhmm(win[1])} · ${j.svc} min en sitio</div>${flag}${s?.late?`<div class="warn">Llegarías ${dur(s.late)} tarde</div>`:''}<div class="row"><a class="link" data-nav="${esc(j.id)}" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(j.maps)}">Navegar al evento</a>${live&&!fin&&!now?`<button type="button" data-pick="${esc(j.id)}">Elegir como siguiente</button>`:''}${live&&!fin&&j.phone?`<a class="link" href="tel:+${j.phone}">Llamar</a>`:''}</div>${live?finishBox(j):''}${S.win[j.id]?`<button type="button" data-unwin="${esc(j.id)}">Quitar horario especial</button>`:''}</article>`);
+    const st=stateNow(),aqui=now&&(st.visited.has(j.id)||nextTarget(st)===j.id),yendo=st.moving&&st.last.to===j.id;
+    const botones=[aqui?'':`<a class="link" data-nav="${esc(j.id)}" target="_blank" rel="noopener" href="${mapsUrl(j.maps)}">Navegar al evento</a>`,live&&!fin&&!now?`<button type="button" data-pick="${esc(j.id)}">Elegir como siguiente</button>`:'',live&&!fin&&j.phone&&!yendo?`<a class="link" href="tel:+${j.phone}">Llamar</a>`:''].join('');
+    html.push(`<article id="c_${esc(j.id)}" class="stop c${k%10} ${fin?'done':''} ${fin&&isPending(j.ev)?'debe':''} ${now?'now':''}"><div class="top"><div class="quien"><span class="time"><span class="num">${k+1}</span>${s?hhmm(s.arrive):hhmm(j.sched)}</span><div class="name">${esc(j.name)}</div></div>${fin?`<span class="tag fin">${j.kind==='E'?'Entregado ✓':'Recogido ✓'}</span>`:stkHtml(j)}</div><div class="row marca">${now?'<span class="tag ahora">Ahora</span>':''}<span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span></div><div class="addr">${esc(j.full||j.maps)}</div>${!fin&&esAprox(j)?'<div class="warn">Ubicación aproximada: la distancia puede estar mal. Corrígela en “Corregir ubicación aproximada”.</div>':''}<div class="sub">${j.kind==='E'?'Entregar':'Recoger'} de ${hhmm(win[0])} a ${hhmm(win[1])} · ${j.svc} min en sitio</div>${flag}${s?.late?`<div class="warn">Llegarías ${dur(s.late)} tarde</div>`:''}${payBox(j,live)}${botones?`<div class="row">${botones}</div>`:''}${live?finishBox(j):''}${S.win[j.id]?`<button type="button" data-unwin="${esc(j.id)}">Quitar horario especial</button>`:''}${j.note?`<details data-note="${esc(j.id)}" ${openNote.includes(j.id)?'open':''}><summary class="sub">Ver nota completa</summary><div class="nota">${esc(j.note)}</div></details>`:''}</article>`);
   }
   if(r?.back)html.push(`<div class="leg">Regreso a casa: ${r.back.km.toFixed(1)} km · ${dur(r.back.min)} · llegas ${hhmm(r.end)}</div>`);
   if(solos.length)html.push('<h2>Sin traslado</h2>',...solos.map(soloCard));
@@ -592,7 +622,7 @@ function render(){
   if(!(ae&&ae.tagName==='INPUT'&&$('list').contains(ae)))$('list').innerHTML=html.join('');
   renderBar(cur);renderStats(jobs);renderSemana(jobs);renderDinero(jobs);
     const jk=S.day+'|'+(cur?cur.id:'');
-  if(cur&&S.jumped!==jk&&(S.cobrosLoaded||!S.db)){S.jumped=jk;requestAnimationFrame(()=>scrollCard(cur.id))}
+  if(cur&&document.body.dataset.v==='hoy'&&S.jumped!==jk&&(S.cobrosLoaded||!S.db)){S.jumped=jk;requestAnimationFrame(()=>scrollCard(cur.id))}
 }
 const pauseDue=(id,st)=>view.pauses.has(id)&&st.last?.type==='llegue'&&st.last.to!=='H'&&st.last.to!==id;
 function nextTarget(st){
@@ -630,7 +660,6 @@ function renderBar(cur){
   }else if(cur&&st.last?.type==='llegue'&&st.last.to===cur.id){
     pon('cobrar',cur.id,owed(cur)>0?'Cobrar y terminar':'Terminar aquí',cur.name+' · '+det(cur));
     texto=`Llegaste ${clock(st.last.ts)}`;
-    if(cur.phone){$('llamar').hidden=false;$('llamar').href='tel:+'+cur.phone}
   }else{
     const n=nextTarget(st);
     if(n==='H')pon('camino','H','Regresar a casa','');
@@ -639,9 +668,9 @@ function renderBar(cur){
     else{b.innerHTML='<span>Día terminado ✓</span>';b.disabled=true;texto='Todas las paradas cerradas'}
   }
   if(canPause(st)){const p=$('pausaCasa');p.hidden=false;p.textContent=openPause(st.last)?'▶ Seguir':'⏸ Pausa'}
-  $('statusText').textContent=texto;
+  $('statusText').textContent=texto;revisaNueva();
 }
-let ultimaPos=0;
+let ultimaPos=0,revisaNueva=()=>{};
 function cerca(id){
   const j=view.order.find(x=>x.id===id),c=id==='H'?S.coords.H:j&&S.coords[j.place||j.tmp];
   if(!c||!navigator.geolocation||Date.now()-ultimaPos<20000)return;ultimaPos=Date.now();
@@ -671,18 +700,19 @@ function renderStats(jobs){
 }
 function renderSemana(jobs){
   const hoy=realToday(),dias=[...new Set(jobs.map(j=>j.date))].filter(d=>d>=hoy).sort();
-  $('semana').innerHTML=dias.length?dias.map(d=>{const l=jobs.filter(j=>j.date===d).sort((a,b)=>a.sched-b.sched);
+  $('semana').innerHTML='<h2 class="tit">Próximos días</h2>'+(dias.length?dias.map(d=>{const l=jobs.filter(j=>j.date===d).sort((a,b)=>a.sched-b.sched);
     const due=[...new Map(l.map(j=>[j.ev,j])).values()].reduce((t,j)=>t+Math.max(0,owed(j)||0),0);
-    return `<button type="button" class="dia" data-ver="${d}"><b>${d===hoy?'Hoy · ':''}${esc(dayLabel(d))}</b><span>${l.length} parada${l.length>1?'s':''} · por cobrar ${money(due)}</span>${l.map(j=>`<span>${hhmm(j.sched)} ${j.kind==='E'?'Entrega':'Recoger'} · ${esc(j.name)}</span>`).join('')}</button>`}).join(''):'<p class="note">No hay rentas en los próximos días.</p>';
+    return `<button type="button" class="dia ${d===hoy?'hoy':''}" data-ver="${d}"><span class="dia-1"><b>${d===hoy?'Hoy · ':''}${esc(dayLabel(d))}</b>${due>0?`<strong>${money(due)} por cobrar</strong>`:''}<i aria-hidden="true">›</i></span><span class="dia-2">${l.length} parada${l.length>1?'s':''}</span>${l.map(j=>`<span class="dia-p"><b>${hhmm(j.sched)}</b><span>${j.kind==='E'?'Entrega':'Recoger'}</span><span>${esc(j.name)}</span></span>`).join('')}</button>`}).join(''):'<p class="note">No hay rentas en los próximos días.</p>');
 }
 function renderDinero(jobs){
   const lunes=new Date();lunes.setHours(0,0,0,0);lunes.setDate(lunes.getDate()-(lunes.getDay()+6)%7);
   const todos=Object.entries(S.cobros).flatMap(([ev,c])=>(c.pagos||[]).map(p=>({...p,cliente:c.cliente}))).sort((a,b)=>b.ts-a.ts);
   const sem=todos.filter(p=>p.ts>=lunes.getTime()),suma=f=>sem.filter(p=>p.forma===f).reduce((t,p)=>t+p.monto,0);
   const pend=Object.keys(S.cobros).filter(isPending).map(jobFor).filter(j=>j&&owed(j)>0);
-  const html=`<div class="pay"><p class="sub">Esta semana</p><div class="sums"><div><span>Total</span><b>${money(suma('efectivo')+suma('transferencia'))}</b></div><div><span>Efectivo</span><b>${money(suma('efectivo'))}</b></div><div><span>Transfer.</span><b>${money(suma('transferencia'))}</b></div></div></div>`
-    +(pend.length?`<div class="pay"><div class="pend">Te deben</div>${pend.map(j=>`<div><b>${esc(j.name)}</b> · ${esc(dayLabel(j.eventDate))} · ${money(owed(j))}</div>${cobroForm(j,owed(j),false)}`).join('')}</div>`:'')
-    +(todos.length?`<div class="scroll"><table><tr><th>Cobrado</th><th>Cliente</th><th>Monto</th><th>Forma</th></tr>${todos.slice(0,40).map(p=>`<tr><td>${esc(dayLabel(isoDay(new Date(p.ts))))} ${clock(p.ts)}</td><td>${esc(p.cliente)}</td><td>${money(p.monto)}</td><td>${p.forma}</td></tr>`).join('')}</table></div>`:'<p class="sub">Aún no hay cobros registrados.</p>');
+  const fin=new Date(lunes);fin.setDate(fin.getDate()+6);const corta=d=>d.toLocaleDateString('es-MX',{day:'numeric',month:'short'}),ef=suma('efectivo'),tr=suma('transferencia');
+  const html=`<div class="caja"><p class="sub"><b>Cobrado esta semana</b> · ${corta(lunes)} al ${corta(fin)}</p><b class="grande">${money(ef+tr)}</b>${sem.length?`<div class="dos"><div><span class="sub">Efectivo</span><b>${money(ef)}</b></div><div><span class="sub">Transferencia</span><b>${money(tr)}</b></div></div>`:'<p class="sub">Aún no hay cobros esta semana</p>'}</div>`
+    +(pend.length?`<h2 class="tit">Te deben</h2>${pend.map(j=>`<div class="caja"><div class="fila"><div><b>${esc(j.name)}</b><span class="sub">${esc(dayLabel(j.eventDate))}</span></div><b class="debe-m">${money(owed(j))}</b></div>${S.abre===j.ev?cobroForm(j,owed(j),false):''}<button type="button" data-abre="${esc(j.ev)}" aria-expanded="${S.abre===j.ev}">${S.abre===j.ev?'Cerrar':'Registrar pago'}</button></div>`).join('')}`:'')
+    +(todos.length?`<h2 class="tit">Cobros</h2><div class="caja filas">${todos.slice(0,40).map(p=>`<div class="fila"><div><b>${esc(p.cliente)}</b><span class="sub">${esc(dayLabel(isoDay(new Date(p.ts))))} ${clock(p.ts)} · ${p.forma==='efectivo'?'Efectivo':'Transferencia'}</span></div><b class="monto">${money(p.monto)}</b></div>`).join('')}</div>`:'');
   if(!(document.activeElement?.tagName==='INPUT'&&$('dinero').contains(document.activeElement)))$('dinero').innerHTML=html;
 }
 function renderSettings(){
@@ -694,29 +724,30 @@ document.addEventListener('click',ev=>{
   const a=ev.target.closest('a[data-nav]');if(!a||!canStart())return;
   const id=a.dataset.nav,cur=view.cur,j=view.order.find(x=>x.id===id);
   if(!j||doneJ(j)||!cur)return;
-  if(cur.id===id){setTimeout(()=>irA(id),0);return}
+  if(cur.id===id){irA(id);return}
   if(cur.kind==='R'&&stateNow().visited.has(cur.id)){
     const left=owed(cur);
-    if(left>0&&!isPending(cur.ev)){S.alertPago=cur.id;flash('Ojo: '+cur.name+' no te ha pagado '+money(left)+' y ya lo recogiste. Anótalo en su tarjeta (o “Queda pendiente”).')}
+    if(left>0&&!isPending(cur.ev)){S.alertPago=cur.id;flash('Ojo: '+cur.name+' no te ha pagado '+money(left)+' y ya lo recogiste. Anótalo en su tarjeta (o “Queda pendiente”).','ojo')}
     else saveCobro(cur,pagos(cur.ev),{recogido:Date.now(),refRecogida:refMs(cur)});
   }
-  if(cur.kind==='E'&&owed(cur)>0&&!isPending(cur.ev)&&stateNow().last?.to===cur.id)flash('Ojo: saliste sin anotar el cobro de '+cur.name+'.');
-  S.target=id;setTimeout(()=>irA(id),0);
+  if(cur.kind==='E'&&owed(cur)>0&&!isPending(cur.ev)&&stateNow().last?.to===cur.id)flash('Ojo: saliste sin anotar el cobro de '+cur.name+'.','ojo');
+  S.target=id;irA(id);
 });
 function irA(id){
-  const st=stateNow(),j=view.order.find(x=>x.id===id);if(!j||(st.moving&&st.last.to===id)){render();return}
+  const st=stateNow(),j=view.order.find(x=>x.id===id);if(!j||(st.moving&&st.last.to===id)){setTimeout(render,0);return}
   const desde=st.last?(st.last.to==='H'?'H':view.order.find(x=>x.id===st.last.to)?.place):'H',l=desde&&leg(desde,j.place);
-  addMark({ts:Date.now(),type:'camino',to:id,label:view.names[id]||id,cat:(j.kind==='E'?'Instalar ':'Recoger ')+(j.audio?'audio':'inflable'),svc:j.svc,...(l?{km:l.km,estMin:l.min}:{})});
+  addMark({ts:Date.now(),type:'camino',to:id,label:view.names[id]||id,cat:(j.kind==='E'?'Instalar ':'Recoger ')+(j.audio?'audio':'inflable'),svc:j.svc,...(l?{km:l.km,estMin:l.min}:{})},true);
 }
 document.addEventListener('click',ev=>{
   const t=ev.target.closest('button');if(!t)return;
-  if(t.dataset.pay){
+  if(t.dataset.abre){S.abre=S.abre===t.dataset.abre?null:t.dataset.abre;t.blur();render()}
+  else if(t.dataset.pay){
     const j=jobFor(t.dataset.pay),input=t.closest('.cobro').querySelector('input');
     const monto=Number(input.value.replace(/[$,\s]/g,''));
     if(j&&t.dataset.forma==='efectivo'&&!cashOk(j)){S.cashWarn=j.ev;t.blur();render();return}
     S.cashWarn=null;
     if(!j||!(monto>0)){flash('Escribe cuánto cobraste.');return}
-    input.blur();t.blur();flash('');addPay(j,monto,t.dataset.forma);render();
+    input.blur();t.blur();flash('','todo');addPay(j,monto,t.dataset.forma);render();
   }
   else if(t.dataset.pend){
     const j=jobFor(t.dataset.pend);
@@ -724,7 +755,7 @@ document.addEventListener('click',ev=>{
   }
   else if(t.dataset.delpay){
     const j=jobFor(t.dataset.delpay);
-    if(j){saveCobro(j,pagos(j.ev).filter((_,i)=>i!==Number(t.dataset.i)));render()}
+    if(j){const list=pagos(j.ev).filter((_,i)=>i!==Number(t.dataset.i)),c=S.cobros[j.ev]||{};saveCobro(j,list,(c.entregado||c.recogido)&&faltaCon(j,list)>0?{pendiente:c.pendiente||Date.now()}:{});render()}
   }
   else if(t.dataset.deliv){
     const j=jobFor(t.dataset.deliv);
@@ -753,10 +784,10 @@ document.addEventListener('click',ev=>{
   else if(t.id==='recalc'){S.tried.clear();render()}
   else if(t.dataset.day){S.day=t.dataset.day;S.target=null;S.gate=null;render()}
   else if(t.dataset.route){S.route=t.dataset.route;S.target=null;ls.set('route',S.route);render()}
-  else if(t.dataset.gap){S.cfg.casa=Number(t.dataset.gap);saveCfg();render()}
-  else if(t.dataset.yes){const p=Number(t.dataset.p),r=/_R$/.test(t.dataset.yes);S.win[t.dataset.yes]={from:hhmm(p),to:hhmm(p+(r?Number(S.cfg.despues):Number(S.cfg.colchon))),ok:true};saveCfg();render()}
-  else if(t.dataset.no){const p=Number(t.dataset.p);S.win[t.dataset.no]=/_R$/.test(t.dataset.no)?{from:hhmm(p),to:hhmm(Number(t.dataset.p2)),no:true}:{from:hhmm(p-S.cfg.colchon),to:hhmm(p),no:true};saveCfg();render()}
-  else if(t.dataset.unwin){delete S.win[t.dataset.unwin];saveCfg();render()}
+  else if(t.dataset.gap){S.cfg.casa=Number(t.dataset.gap);saveCfg({cfg:{casa:S.cfg.casa}});render()}
+  else if(t.dataset.yes){const p=Number(t.dataset.p),r=/_R$/.test(t.dataset.yes);S.win[t.dataset.yes]={from:hhmm(p),to:hhmm(p+(r?Number(S.cfg.despues):Number(S.cfg.colchon))),ok:true};saveWin(t.dataset.yes);render()}
+  else if(t.dataset.no){const p=Number(t.dataset.p);S.win[t.dataset.no]=/_R$/.test(t.dataset.no)?{from:hhmm(p),to:hhmm(Number(t.dataset.p2)),no:true}:{from:hhmm(p-S.cfg.colchon),to:hhmm(p),no:true};saveWin(t.dataset.no);render()}
+  else if(t.dataset.unwin){delete S.win[t.dataset.unwin];saveWin(t.dataset.unwin);render()}
   else if(t.dataset.copy){const m=t.dataset.copy;(navigator.clipboard?navigator.clipboard.writeText(m):Promise.reject()).then(()=>{t.textContent='Copiado'}).catch(()=>flash(m))}
   else if(t.dataset.go){
     S.gate=null;
@@ -766,7 +797,7 @@ document.addEventListener('click',ev=>{
   else if(t.dataset.save){
     const id=t.dataset.save,f=$('f_'+id).value,to=$('t_'+id).value;
     if(!f||!to||mins(to)<mins(f)){flash('La hora “hasta” debe ser igual o posterior a “desde”.');return}
-    S.win[id]={from:f,to};document.activeElement.blur();saveCfg();render();
+    S.win[id]={from:f,to};document.activeElement.blur();saveWin(id);render();
   }
   else if(t.dataset.pausa){t.blur();togglePause()}
   else if(t.id==='sim'){S.sim=S.day;S.target=null;render()}
@@ -780,18 +811,18 @@ document.addEventListener('click',ev=>{
       if(!(monto>0)){flash('Escribe cuánto te pagaron.');return}
       list=[...list,{ts:Date.now(),monto,forma}];
     }
-    if(forma==='pendiente')extra.pendiente=Date.now();
-    input?.blur();t.blur();flash('');if(S.target===j.id)S.target=null;saveCobro(j,list,extra);render();
+    if(forma==='pendiente'||(forma!=='pagado'&&faltaCon(j,list)>0))extra.pendiente=Date.now(); /* un pago parcial deja el resto pendiente */
+    input?.blur();t.blur();flash('','todo');if(S.target===j.id)S.target=null;saveCobro(j,list,extra);render();
   }
   else if(t.dataset.reopen){
     const j=view.order.find(x=>x.id===t.dataset.reopen);
     if(j){t.blur();saveCobro(j,pagos(j.ev),{[j.kind==='E'?'entregado':'recogido']:null,pendiente:null});render()}
   }
   else if(t.dataset.pick){t.blur();S.target=t.dataset.pick;render()}
-  else if(t.id==='main'&&t.dataset.act==='cobrar')scrollCard(t.dataset.to);
+  else if(t.id==='main'&&t.dataset.act==='cobrar'){const c=document.getElementById('c_'+t.dataset.to),f=c?.querySelector('.fin');(f||c)?.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})}
   else if(t.id==='main'&&t.dataset.act){
     t.disabled=true;
-    if(t.dataset.act==='camino'){const u=destino(t.dataset.to);if(u)window.open(mapsUrl(u),'_blank','noopener')}
+    const u=t.dataset.act==='camino'&&destino(t.dataset.to);
     const to=t.dataset.to,j=view.order.find(x=>x.id===to),st=stateNow();
     const common={ts:Date.now(),type:t.dataset.act,to,label:view.names[to]||to};
     if(j){common.cat=(j.kind==='E'?'Instalar ':'Recoger ')+(j.audio?'audio':'inflable');common.svc=j.svc}
@@ -800,19 +831,21 @@ document.addEventListener('click',ev=>{
       const l=from&&leg(from,to==='H'?'H':j?.place);if(l){common.km=l.km;common.estMin=l.min}
       S.target=to;
     }else S.target=null;
-    setTimeout(()=>addMark(common),0);
+    addMark(common,true);
+    if(u)window.open(mapsUrl(u),'_blank','noopener');
   }
 });
 document.addEventListener('change',ev=>{
   const k=ev.target.dataset?.set;if(!k)return;
   const raw=ev.target.value.trim(),v=ev.target.type==='time'?raw:Number(raw.replace(/[$\s]/g,'').replace(',','.'));
   if(raw===''||(typeof v==='number'&&(!isFinite(v)||v<0||(k==='kmL'&&v<=0)))){flash('Escribe un número válido.');return}
-  flash('');S.cfg[k]=v;saveCfg();render();
+  flash('');S.cfg[k]=v;saveCfg({cfg:{[k]:v}});render();
 });
-function saveCfg(){
-  const doc={cfg:S.cfg,win:S.win,homeAddr:S.homeAddr,sinTraslado:S.sinTraslado||[]};
-  chain=chain.then(()=>S.db&&S.db.doc('config/ajustes').set(doc)).catch(()=>flash('No se pudo guardar el ajuste. Intenta de nuevo.'));
+/* Solo se manda el ajuste tocado: así nunca se borra la dirección de casa ni los demás */
+function saveCfg(parte){
+  chain=chain.then(()=>S.db&&S.db.doc('config/ajustes').update(parte)).catch(()=>flash('No se pudo guardar el ajuste. Intenta de nuevo.'));
 }
+const saveWin=id=>saveCfg({win:{[id]:S.win[id]||null}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)return;S.jumped=null;if(S.seen!==realToday()){S.seen=realToday();S.day=null;S.target=null;S.gate=null}render()});
 
 async function startDb(){
@@ -820,13 +853,23 @@ async function startDb(){
   if(!db){$('statusText').textContent='';return}
   S.db=db;
   const fail=()=>flash('No se pudo leer la base de la página. Revisa tu conexión.');
-  db.doc('config/ajustes').onSnapshot(s=>{if(s.exists){const d=s.data();S.cfg={...DEF,...d.cfg};S.win={...(d.win||{})};S.homeAddr=d.homeAddr||'';S.sinTraslado=d.sinTraslado||[]}render()},fail);
-  db.doc('config/mapa').onSnapshot(s=>{if(s.exists){const d=s.data();S.places=d.places||{};S.legs=d.legs||{};S.coords={...(d.coords||{})};}S.dbLoaded=!s.metadata?.fromCache||S.dbLoaded;render()},fail);
+  db.doc('config/ajustes').onSnapshot(s=>{if(s.exists){const d=s.data();S.cfg={...DEF,...d.cfg};S.win=Object.fromEntries(Object.entries(d.win||{}).filter(([,w])=>w));S.homeAddr=d.homeAddr||'';S.sinTraslado=d.sinTraslado||[]}render()},fail);
+  db.doc('config/mapa').onSnapshot(s=>{if(s.exists){const d=s.data();S.places=d.places||{};S.legs=d.legs||{};S.coords={...(d.coords||{})};S.fijos=d.coords||{};}S.dbLoaded=!s.metadata?.fromCache||S.dbLoaded;render()},fail);
   db.doc('config/estado').onSnapshot(s=>{S.estado=s.exists?s.data():{};ls.set('estado',S.estado);S.target=null;purge();mergeSnaps();render()},fail);
   db.collection('cobros').onSnapshot(q=>{S.snap.cobros=q.docs;S.cobrosLoaded=true;mergeSnaps();render()},fail);
     db.collection('log').onSnapshot(q=>{S.snap.log=q.docs;mergeSnaps();render()},fail);
 }
-function showEvents(list,when,copy){S.events=list;$('fresh').textContent=(copy?'Copia del calendario de Josué · ':'Calendario leído ')+new Date(when).toLocaleString('es-MX',{weekday:'short',hour:'2-digit',minute:'2-digit'});render()}
+function showEvents(list,when){S.events=list;S.calWhen=when;pintaEstado();render()}
+/* Línea de estado del encabezado: hora del calendario, cambios por enviar o un mensaje breve */
+let breve='',breveT;
+function pintaEstado(){
+  const e=$('fresh'),n=window.puente.pendientes(),w=S.calWhen,vieja=!w||Date.now()-w>1800000;
+  const falta=n?` · ${n} cambio${n>1?'s':''} por enviar`:'';
+  e.classList.toggle('viejo',!breve&&!!w&&(vieja||n>0));
+  e.textContent=breve||(!w?(S.mcp?'Conectando…':'Falta configurar este teléfono'):(vieja?'Copia de '+(isoDay(new Date(w))===realToday()?'las ':dayLabel(isoDay(new Date(w)))+', ')+clock(w):'Calendario · '+clock(w))+falta);
+}
+function avisoBreve(t,ms){clearTimeout(breveT);breve=t;pintaEstado();if(ms)breveT=setTimeout(()=>{breve='';pintaEstado()},ms)}
+setInterval(pintaEstado,60000);
 const calInput=id=>{const a=new Date();a.setDate(a.getDate()-2);const b=new Date();b.setDate(b.getDate()+12);return{calendarId:id,startTime:isoDay(a)+'T00:00:00',endTime:isoDay(b)+'T00:00:00',orderBy:'startTime',pageSize:100}};
 const calRes={};
 const startMs=e=>new Date(e.start?.dateTime||(e.start?.date+'T00:00:00')).getTime()||0;
@@ -836,22 +879,22 @@ function takeResult(id,result){
   calRes[id]={list:(p.events||[]).map(e=>({id:e.id,summary:e.summary,description:e.description,location:e.location,start:e.start,end:e.end,geo:e.geo})),when:result.cache?.storedAt||Date.now()};
   if(CALS.some(c=>!calRes[c]))return true;
   const list=CALS.flatMap(c=>calRes[c].list).sort((x,y)=>startMs(x)-startMs(y));
-  const when=Math.min(...CALS.map(c=>calRes[c].when));ls.set('events',{list,when});showEvents(list,when);return true;
+  const when=Math.min(...CALS.map(c=>calRes[c].when));ls.set('events',{list,when});quita('cal');showEvents(list,when);return true;
 }
 function calError(e){
-  flash(e&&e.code==='clave'?'La clave de la app no es válida. Vuelve a pegar tu enlace de instalación.':'No pude actualizar el calendario. Se muestra la última lectura.');
+  flash(e&&e.code==='clave'?'La clave de la app no es válida. Vuelve a pegar tu enlace de instalación.':'No pude actualizar el calendario. Se muestra la última lectura.','cal');
 }
 async function refreshCal(btn){
   if(!S.mcp){flash('Esta vista no puede leer el calendario. Configura la app primero.');return}
-  btn.disabled=true;btn.textContent='Actualizando…';
-  try{const rs=await Promise.all(CALS.map(c=>S.mcp.callTool('Google Calendar','list_events',calInput(c),{cache:{refresh:true}})));if(rs.map((r,i)=>takeResult(CALS[i],r)).every(Boolean)){flash('');btn.textContent='Actualizado ✓'}else btn.textContent='↻ Actualizar calendario'}
-  catch(e){calError(e);btn.textContent='↻ Actualizar calendario'}
-  btn.disabled=false;setTimeout(()=>btn.textContent='↻ Actualizar calendario',4000);
+  btn.disabled=true;avisoBreve('Actualizando…');let listo=false;
+  try{const rs=await Promise.all(CALS.map(c=>S.mcp.callTool('Google Calendar','list_events',calInput(c),{cache:{refresh:true}})));if(rs.map((r,i)=>takeResult(CALS[i],r)).every(Boolean)){flash('');listo=true}}
+  catch(e){calError(e)}
+  btn.disabled=false;avisoBreve(listo?'Actualizado ✓':'',listo?4000:0);
 }
 async function startCal(){
   const saved=ls.get('events');if(saved)showEvents(saved.list,saved.when);
   const mcp=window.claude?await window.claude.use('mcp'):null;
-  if(!mcp){$('fresh').textContent='Falta configurar este teléfono';return}
+  if(!mcp){pintaEstado();return}
   S.mcp=mcp;render();
   CALS.forEach(c=>mcp.watchTool('Google Calendar','list_events',calInput(c),ev=>{
     if(ev.type==='data')takeResult(c,ev.result);else calError(ev.error);
@@ -866,11 +909,30 @@ document.addEventListener('click',ev=>{
   document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.tab===document.body.dataset.v));
   scrollTo(0,0);
 });
-addEventListener('falla',e=>flash(e.detail==='clave'?'La clave de la app no es válida. Vuelve a pegar tu enlace de instalación.':'Sin conexión con el servidor. Trabajas con la última copia; los cambios se envían al volver la señal.'));
-addEventListener('cola',e=>{$('cola').textContent=e.detail?` · ${e.detail} cambio${e.detail>1?'s':''} por enviar`:''});
+addEventListener('falla',e=>flash(e.detail==='clave'?'La clave de la app no es válida. Vuelve a pegar tu enlace de instalación.':'Sin conexión con el servidor. Trabajas con la última copia; los cambios se envían al volver la señal.','red'));
+addEventListener('sincronizado',()=>quita('red'));
+addEventListener('rechazado',()=>flash('El servidor no aceptó un cambio. Avísale a Tecnología.','ojo'));
+addEventListener('cola',pintaEstado);
 $('instalar').hidden=window.puente.configurado();
 $('conectar').addEventListener('click',()=>{
   let ok=false;try{const h=new URLSearchParams(new URL($('enlace').value.trim()).hash.slice(1));ok=window.puente.configurar(h.get('u'),h.get('k'))}catch(e){}
   if(ok)location.reload();else flash('Ese enlace no está completo. Cópialo otra vez.');
 });
 render();startDb();startCal();
+
+/* ---------- versión y actualizaciones ---------- */
+$('version').textContent='Versión '+VERSION+' · '+VERSION_FECHA;
+if(ls.get('version')&&ls.get('version')!==VERSION)avisoBreve('Versión '+VERSION+' instalada ✓',4000);
+ls.set('version',VERSION);
+new ResizeObserver(()=>document.body.style.setProperty('--barra',$('bar').offsetHeight+'px')).observe($('bar'));
+if('serviceWorker' in navigator&&!window.puente.demo)navigator.serviceWorker.register('sw.js').then(reg=>{
+  const avisa=()=>{const ocupado=stateNow().moving||document.activeElement?.tagName==='INPUT';$('nueva').hidden=ocupado||!(reg.waiting&&navigator.serviceWorker.controller)};
+  const sigue=w=>w&&w.addEventListener('statechange',avisa);
+  avisa();sigue(reg.installing);reg.addEventListener('updatefound',()=>sigue(reg.installing));
+  let pedida=false;
+  $('actualizar').addEventListener('click',()=>{pedida=true;$('actualizar').disabled=true;reg.waiting?.postMessage('actualizar')});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(pedida)location.reload()});
+  const busca=()=>{if(!document.hidden)reg.update().catch(()=>{})};
+  document.addEventListener('visibilitychange',busca);setInterval(busca,1800000);
+  revisaNueva=avisa;document.addEventListener('focusin',avisa);document.addEventListener('focusout',()=>setTimeout(avisa,0));
+}).catch(()=>{});
