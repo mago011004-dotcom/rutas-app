@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Rutas Josué</title>
+<meta name="theme-color" content="#153460">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rutas">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icono-180.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+</head>
+<body data-v="hoy">
+<div class="wrap">
+  <div id="instalar" class="note" hidden><b>Conecta este teléfono</b><p class="sub">Pega aquí tu enlace de instalación.</p><input id="enlace" type="url" autocomplete="off" aria-label="Enlace de instalación"><button type="button" id="conectar">Conectar</button></div>
+  <header><div class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s7-7.1 7-12.2a7 7 0 1 0-14 0C5 14.9 12 22 12 22z" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="12" cy="9.8" r="2.6" fill="currentColor"/></svg><div><h1>Rutas Josué</h1><p class="sub">Saltimbanqui · Ponentia</p></div></div><p class="sub"><span id="fresh">Conectando con tu calendario…</span><span id="cola"></span></p><button type="button" id="refresh" style="margin-top:6px">↻ Actualizar calendario</button></header>
+  <div id="test" class="test" hidden>MODO PRUEBA · esto se borra al restaurar</div>
+  <div id="msg" class="note" hidden></div>
+  <nav class="row days" id="days" aria-label="Día"></nav>
+  <div class="routes" id="routes"></div>
+  <details id="horaBox" class="hora" hidden><summary>Hora por hora</summary><div id="hora"></div></details>
+  <details id="mapaBox" class="mapa" hidden><summary>Mapa del día</summary><div id="mapa"></div></details>
+  <details id="msgsBox" class="hora" hidden><summary id="msgsSum">Mensajes para clientes</summary><div id="msgs"></div></details>
+  <div id="advice"></div>
+  <div id="capture"></div>
+  <section id="list" style="display:flex;flex-direction:column;gap:8px"></section>
+  <section id="semana"></section>
+  <section id="dinero"></section>
+  <details id="statsBox"><summary>Tiempos registrados</summary><div id="stats"></div></details>
+  <details id="ajustes"><summary>Ajustes</summary><div class="fields" id="settings"></div></details>
+</div>
+<div id="zoomMap" hidden><div class="zbar"><b id="zTitle"></b><button type="button" data-mapbig="1">Acercar</button><a id="zLink" target="_blank" rel="noopener">Abrir en el navegador</a><button type="button" data-mapclose="1">Cerrar</button></div><div class="zimg"><img id="zImg" alt="Mapa de la ruta"></div></div>
+<div class="bar" id="bar" hidden><div>
+  <div id="status"><span id="statusText"></span><button id="pausaCasa" type="button" data-pausa="1" hidden></button><button id="sim" type="button" hidden>Prueba: simular que es hoy</button><button id="undo" type="button" hidden>Deshacer</button></div>
+  <a id="aviso" hidden></a><div id="gate" hidden></div>
+  <div class="extra"><a id="otra" class="link" target="_blank" rel="noopener" hidden>Navegar otra vez</a><a id="llamar" class="link" hidden>Llamar</a></div>
+  <button id="main" type="button"></button>
+  <nav class="tabs" aria-label="Secciones"><button type="button" data-tab="hoy" aria-pressed="true">Hoy</button><button type="button" data-tab="semana" aria-pressed="false">Semana</button><button type="button" data-tab="dinero" aria-pressed="false">Dinero</button></nav>
+</div></div>
+<script src="puente.js"></script>
+<script>if(window.puente.demo){document.write('<script src="demo.js"><\/script>')}</script>
+<script src="stickers.js"></script>
+<script src="app.js"></script>
+<script>if('serviceWorker' in navigator&&!window.puente.demo)navigator.serviceWorker.register('sw.js')</script>
+</body>
+</html>
