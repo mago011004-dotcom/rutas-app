@@ -1,7 +1,7 @@
 /* Abre siempre desde la copia guardada (inmediato, aun con mala señal).
    Para publicar una versión nueva: subir V aquí y VERSION en app.js. El teléfono la baja
    completa en segundo plano y la app muestra el aviso para actualizar. */
-const V = '2.1', C = 'rutas-' + V, F = 'rutas-fuentes';
+const V = '2.2', C = 'rutas-' + V, F = 'rutas-fuentes';
 const A = ['./', 'index.html', 'app.css', 'app.js', 'puente.js', 'stickers.js', 'manifest.webmanifest', 'logo.png', 'icono-180.png', 'icono-192.png', 'icono-512.png', 'icono-maskable-512.png'];
 self.addEventListener('install', e => e.waitUntil((async () => {
   const c = await caches.open(C);
