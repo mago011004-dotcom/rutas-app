@@ -1,4 +1,4 @@
-const VERSION='2.2',VERSION_FECHA='23 dic 2026'; /* debe ser igual a la de sw.js */
+const VERSION='2.3',VERSION_FECHA='24 dic 2026'; /* debe ser igual a la de sw.js */
 const CALS=['todos'];
 const DEF={kmL:7,precio:28.8,flex:180,casa:1,colchon:5,antes:60,despues:60,entInf:20,recInf:25,entAud:30,recAud:20,audDesde:'09:00',audHasta:'12:00',huecoCasa:90,cadena:1};
 const LABELS={kmL:'Km por litro (estimado)',precio:'Gasolina, $ por litro',flex:'Ruta B: puedo proponer adelantar entregas hasta (min)',colchon:'Colchón antes de la hora (min)',antes:'Puedo entregar antes (min)',despues:'Puedo recoger después (min)',entInf:'Instalar inflable (min)',recInf:'Recoger inflable (min)',entAud:'Instalar audio (min)',recAud:'Recoger audio (min)',audDesde:'Audio día siguiente, desde',audHasta:'Audio día siguiente, hasta',huecoCasa:'Pasar a casa si sobran (min)',cadena:'Un combo de cada tipo: recogerlo antes de volver a entregarlo (1 sí, 0 no)'};
@@ -143,6 +143,37 @@ function phoneOf(d){
   if(n.length===13&&n.startsWith('521'))n='52'+n.slice(3);
   if(n.length===10)n='52'+n;
   return n.length===12&&n.startsWith('52')?n:null;
+}
+/* Aviso por WhatsApp: minutos que faltan para llegar. Si ya va en camino a esa parada descuenta lo manejado (sin pausas); si no, cuenta desde el último lugar donde estuvo hoy, o desde casa */
+function etaFor(j){
+  const m=marks(),last=m[m.length-1],plan=view.route?.steps?.find(x=>x.j.id===j.id)?.leg?.min??null;
+  if(last?.type==='camino'&&last.to===j.id){
+    const est=last.estMin??plan;
+    return est==null?null:Math.max(1,est-(Date.now()-last.ts-pausedMs(last))/60000);
+  }
+  let de='H',t=0;
+  for(const x of m)if(x.type==='llegue'&&x.ts>t){t=x.ts;de=x.to}
+  for(const x of view.order){const c=S.cobros[x.ev]||{},ts=x.kind==='E'?c.entregado:c.recogido;if(x.id!==j.id&&ts>t){t=ts;de=x.id}}
+  const o=de==='H'?null:view.order.find(x=>x.id===de),l=leg(o?(o.place||o.tmp):'H',j.place||j.tmp);
+  return l?l.min:plan;
+}
+const waHref=j=>'https://wa.me/'+j.phone+'?text='+encodeURIComponent(avisoText(j,etaFor(j)));
+function avisoText(j,eta,now=new Date()){
+  const h=now.getHours(),hi=h<12?'buenos días':h<20?'buenas tardes':'buenas noches';
+  const m=eta==null?null:Math.max(5,Math.ceil(eta/5)*5);
+  /* Dos redacciones, fija por cliente para que no cambie entre toques */
+  const v=[...j.ev].reduce((t,c)=>t+c.charCodeAt(0),0)%3?1:0;
+  let hola,cuerpo;
+  if(j.biz==='Ponentia'){
+    hola=`${hi[0].toUpperCase()+hi.slice(1)}, ${j.name}.`;
+    cuerpo=`Nos dirigimos a su ubicación para ${j.kind==='E'?'la entrega del equipo':'recoger el equipo'}${m?`; llegaremos en aproximadamente ${m} minutos`:''}.`;
+  }else{
+    hola=`Hola ${j.name.split(' ')[0]}, ${hi}.`;
+    const what=j.gear&&!j.gear.includes('+')?` con tu ${j.gear}`:'';
+    if(j.kind==='E')cuerpo=v?`Ya vamos en camino${what}${m?`; llegamos en unos ${m} minutos`:''}.`:`Vamos en camino${what}${m?`, llegamos en ${m} minutos. Ahorita nos vemos`:''}.`;
+    else cuerpo=v?`Ya vamos a recoger${m?`; llegamos en unos ${m} minutos`:''}.`:`Vamos en camino a recoger${m?`, llegamos en ${m} minutos. Ahorita nos vemos`:''}.`;
+  }
+  return (S.estado.prueba?'[PRUEBA, NO ENVIAR] ':'')+hola+'\n\n'+cuerpo;
 }
 function parseJobs(){
   const out=[];
@@ -613,9 +644,9 @@ function render(){
     const win=j.show||[j.from,j.to];
     const flag=s&&S.route==='B'&&isMoved(s)?`<div class="warn">Por confirmar: agendado ${hhmm(origT(j))}, propuesto ${hhmm(Math.floor(s.arrive/5)*5)}</div>`:S.route==='B'&&j.accepted?`<div class="ok">Cliente aceptó las ${hhmm(j.from)}</div>`:'';
     const k=order.indexOf(j),fin=doneJ(j),now=!!cur&&cur.id===j.id;
-    const st=stateNow(),aqui=now&&(st.visited.has(j.id)||nextTarget(st)===j.id),yendo=st.moving&&st.last.to===j.id;
-    const botones=[aqui?'':`<a class="link" data-nav="${esc(j.id)}" target="_blank" rel="noopener" href="${mapsUrl(j.maps)}">Navegar al evento</a>`,live&&!fin&&!now?`<button type="button" data-pick="${esc(j.id)}">Elegir como siguiente</button>`:'',live&&!fin&&j.phone&&!yendo?`<a class="link" href="tel:+${j.phone}">Llamar</a>`:''].join('');
-    html.push(`<article id="c_${esc(j.id)}" class="stop c${k%10} ${fin?'done':''} ${fin&&isPending(j.ev)?'debe':''} ${now?'now':''}"><div class="top"><div class="quien"><span class="time"><span class="num">${k+1}</span>${s?hhmm(s.arrive):hhmm(j.sched)}</span><div class="name">${esc(j.name)}</div></div>${fin?`<span class="tag fin">${j.kind==='E'?'Entregado ✓':'Recogido ✓'}</span>`:stkHtml(j)}</div><div class="row marca">${now?'<span class="tag ahora">Ahora</span>':''}<span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span></div><div class="addr">${esc(j.full||j.maps)}</div>${!fin&&esAprox(j)?'<div class="warn">Ubicación aproximada: la distancia puede estar mal. Corrígela en “Corregir ubicación aproximada”.</div>':''}<div class="sub">${j.kind==='E'?'Entregar':'Recoger'} de ${hhmm(win[0])} a ${hhmm(win[1])} · ${j.svc} min en sitio</div>${flag}${s?.late?`<div class="warn">Llegarías ${dur(s.late)} tarde</div>`:''}${payBox(j,live)}${botones?`<div class="row">${botones}</div>`:''}${live?finishBox(j):''}${S.win[j.id]?`<button type="button" data-unwin="${esc(j.id)}">Quitar horario especial</button>`:''}${j.note?`<details data-note="${esc(j.id)}" ${openNote.includes(j.id)?'open':''}><summary class="sub">Ver nota completa</summary><div class="nota">${esc(j.note)}</div></details>`:''}</article>`);
+    const st=stateNow(),aqui=now&&(st.visited.has(j.id)||nextTarget(st)===j.id),yendo=st.moving&&st.last.to===j.id,avisa=live&&!fin&&(yendo||!st.visited.has(j.id));
+    const botones=[aqui?'':`<a class="link" data-nav="${esc(j.id)}" target="_blank" rel="noopener" href="${mapsUrl(j.maps)}">Navegar al evento</a>`,live&&!fin&&!now?`<button type="button" data-pick="${esc(j.id)}">Elegir como siguiente</button>`:'',avisa&&j.phone&&!yendo?`<a class="link" data-wa="${esc(j.id)}" target="_blank" rel="noopener" href="${waHref(j)}">Avisar por WhatsApp</a>`:''].join('');
+    html.push(`<article id="c_${esc(j.id)}" class="stop c${k%10} ${fin?'done':''} ${fin&&isPending(j.ev)?'debe':''} ${now?'now':''}"><div class="top"><div class="quien"><span class="time"><span class="num">${k+1}</span>${s?hhmm(s.arrive):hhmm(j.sched)}</span><div class="name">${esc(j.name)}</div></div>${fin?`<span class="tag fin">${j.kind==='E'?'Entregado ✓':'Recogido ✓'}</span>`:stkHtml(j)}</div><div class="row marca">${now?'<span class="tag ahora">Ahora</span>':''}<span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span></div><div class="addr">${esc(j.full||j.maps)}</div>${!fin&&esAprox(j)?'<div class="warn">Ubicación aproximada: la distancia puede estar mal. Corrígela en “Corregir ubicación aproximada”.</div>':''}<div class="sub">${j.kind==='E'?'Entregar':'Recoger'} de ${hhmm(win[0])} a ${hhmm(win[1])} · ${j.svc} min en sitio</div>${flag}${s?.late?`<div class="warn">Llegarías ${dur(s.late)} tarde</div>`:''}${payBox(j,live)}${botones?`<div class="row">${botones}</div>`:''}${avisa&&!j.phone?'<div class="sub">Sin celular para avisar por WhatsApp: agrega “Cel: 442…” en el evento del calendario.</div>':''}${live?finishBox(j):''}${S.win[j.id]?`<button type="button" data-unwin="${esc(j.id)}">Quitar horario especial</button>`:''}${j.note?`<details data-note="${esc(j.id)}" ${openNote.includes(j.id)?'open':''}><summary class="sub">Ver nota completa</summary><div class="nota">${esc(j.note)}</div></details>`:''}</article>`);
   }
   if(r?.back)html.push(`<div class="leg">Regreso a casa: ${r.back.km.toFixed(1)} km · ${dur(r.back.min)} · llegas ${hhmm(r.end)}</div>`);
   if(solos.length)html.push('<h2>Sin traslado</h2>',...solos.map(soloCard));
@@ -643,7 +674,7 @@ const destino=id=>id==='H'?S.homeAddr:view.order.find(j=>j.id===id)?.maps;
 function renderBar(cur){
   const live=canStart(),b=$('main'),st=stateNow();
   $('bar').hidden=false;
-  for(const id of ['undo','pausaCasa','aviso','gate','sim','otra','llamar'])$(id).hidden=true;
+  for(const id of ['undo','pausaCasa','aviso','gate','sim','otra','avisar'])$(id).hidden=true;
   b.hidden=!live||!view.order.length;b.disabled=false;b.dataset.act='';b.dataset.to='';
   if(!view.order.length||!live){$('statusText').textContent=view.order.length?'Solo consulta: el registro se activa el día del evento':'';return}
   const left=view.order.filter(j=>!doneJ(j)).length;
@@ -656,7 +687,7 @@ function renderBar(cur){
     pon('llegue',to,to==='H'?'Llegué a casa':'Ya llegué',j?j.name+' · '+det(j):'');
     texto=`En camino desde ${clock(st.last.ts)}`;
     $('otra').hidden=false;$('otra').href=mapsUrl(destino(to)||'');
-    if(j?.phone){$('llamar').hidden=false;$('llamar').href='tel:+'+j.phone}
+    if(j?.phone){const w=$('avisar');w.hidden=false;w.dataset.wa=j.id;w.href=waHref(j)}
     cerca(to);
   }else if(cur&&st.last?.type==='llegue'&&st.last.to===cur.id){
     pon('cobrar',cur.id,owed(cur)>0?'Cobrar y terminar':'Terminar aquí',cur.name+' · '+det(cur));
@@ -721,6 +752,8 @@ function renderSettings(){
   box.innerHTML=Object.keys(LABELS).map(k=>`<label for="s_${k}">${LABELS[k]}</label><input id="s_${k}" data-set="${k}" ${/aud(Desde|Hasta)/.test(k)?'type="time"':'type="text" inputmode="decimal"'} value="${esc(k==='precio'?Number(S.cfg[k]).toFixed(2):S.cfg[k])}">`).join('')+`<span class="sub" style="grid-column:1/-1">Sales y regresas a: ${esc(S.homeAddr||'sin capturar')}. Distancias tomadas de Google Maps; los km registrados son los del plan, no del GPS.</span>`;
 }
 
+/* Los minutos se recalculan justo al tocar */
+for(const t of ['pointerdown','click'])document.addEventListener(t,ev=>{const w=ev.target.closest('a[data-wa]'),j=w&&view.order.find(x=>x.id===w.dataset.wa);if(j?.phone)w.href=waHref(j)},true);
 document.addEventListener('click',ev=>{
   const a=ev.target.closest('a[data-nav]');if(!a||!canStart())return;
   const id=a.dataset.nav,cur=view.cur,j=view.order.find(x=>x.id===id);
