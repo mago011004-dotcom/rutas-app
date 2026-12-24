@@ -84,6 +84,7 @@ function payBox(j,noForm){
   const form=settled?'<div class="ok">Pagado completo</div>':noForm?'':cobroForm(j,left,!pick);
   return `<div class="pay ${left>0?'owed':''}">${head}${sums}${p.note?`<div class="warn">${esc(p.note)}</div>`:''}${pend}${paidRows(j)}${form}</div>`;
 }
+const porCobrar=lista=>[...new Map(lista.filter(j=>j.kind==='E'||isPending(j.ev)||delivered(j.ev)||j.eventDate<realToday()).map(j=>[j.ev,j])).values()].reduce((t,j)=>t+Math.max(0,owed(j)||0),0);
 const visitedLog=id=>Object.values(S.logs).some(l=>(l.marks||[]).some(m=>m.type==='llegue'&&m.to===id));
 const doneJ=j=>{const c=S.cobros[j.ev]||{};return !!(j.kind==='E'?c.entregado:c.recogido)||(j.date<realToday()&&visitedLog(j.id))};
 function estancia(j){
@@ -590,7 +591,7 @@ function render(){
     $('huecos').innerHTML=(`<p class="sub">En huecos largos</p><div class="dos" role="group" aria-label="Huecos largos"><button type="button" data-gap="1" aria-pressed="${home}">Regreso a casa</button><button type="button" data-gap="0" aria-pressed="${!home}">Espero en la zona</button></div>${oa&&ob?`<div class="leg">${home?'Esperando en la zona':'Regresando a casa'} serían: A ${oa.km.toFixed(0)} km, B ${ob.km.toFixed(0)} km.</div>`:''}`);
   }
   const ofDay=[...new Map(stops.map(j=>[j.ev,j])).values()];
-  const due=ofDay.reduce((t,j)=>t+Math.max(0,owed(j)||0),0);
+  const due=porCobrar(stops);
   const got=f=>ofDay.flatMap(j=>pagos(j.ev)).filter(p=>p.forma===f).reduce((t,p)=>t+p.monto,0);
   adv.push(`<div class="pay"><div class="sums"><div><span>Por cobrar</span><b>${money(due)}</b></div><div><span>Efectivo</span><b>${money(got('efectivo'))}</b></div><div><span>Transfer.</span><b>${money(got('transferencia'))}</b></div></div></div>`);
   const pk=ofDay.length?stops.map(punct).filter(Boolean):[];
@@ -701,7 +702,7 @@ function renderStats(jobs){
 function renderSemana(jobs){
   const hoy=realToday(),dias=[...new Set(jobs.map(j=>j.date))].filter(d=>d>=hoy).sort();
   $('semana').innerHTML='<h2 class="tit">Próximos días</h2>'+(dias.length?dias.map(d=>{const l=jobs.filter(j=>j.date===d).sort((a,b)=>a.sched-b.sched);
-    const due=[...new Map(l.map(j=>[j.ev,j])).values()].reduce((t,j)=>t+Math.max(0,owed(j)||0),0);
+    const due=porCobrar(l);
     return `<button type="button" class="dia ${d===hoy?'hoy':''}" data-ver="${d}"><span class="dia-1"><b>${d===hoy?'Hoy · ':''}${esc(dayLabel(d))}</b>${due>0?`<strong>${money(due)} por cobrar</strong>`:''}<i aria-hidden="true">›</i></span><span class="dia-2">${l.length} parada${l.length>1?'s':''}</span>${l.map(j=>`<span class="dia-p"><b>${hhmm(j.sched)}</b><span>${j.kind==='E'?'Entrega':'Recoger'}</span><span>${esc(j.name)}</span></span>`).join('')}</button>`}).join(''):'<p class="note">No hay rentas en los próximos días.</p>');
 }
 function renderDinero(jobs){
