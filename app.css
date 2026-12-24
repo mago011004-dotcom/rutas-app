@@ -288,3 +288,4 @@ body:not([data-v="semana"]) #semana,body:not([data-v="dinero"]) :is(#dinero,#mas
 #mas{display:flex;flex-direction:column;gap:10px;margin-top:24px}
 #version{text-align:center;font-size:13px;color:var(--mut);margin:0}
 .stop.now .fin.cobro .pendbtn,.fin.cobro .pendbtn{border-color:var(--bad);color:var(--bad);background:var(--caja)}
+#pausaCasa.on{background:#fbc00e;border-color:#fbc00e;color:#2b2000}

@@ -668,7 +668,7 @@ function renderBar(cur){
     else if(cur){pon('camino',cur.id,'Navegar a '+cur.name.split(' ')[0],det(cur))}
     else{b.innerHTML='<span>Día terminado ✓</span>';b.disabled=true;texto='Todas las paradas cerradas'}
   }
-  if(canPause(st)){const p=$('pausaCasa');p.hidden=false;p.textContent=openPause(st.last)?'▶ Seguir':'⏸ Pausa'}
+  if(canPause(st)){const p=$('pausaCasa');p.hidden=false;p.textContent=openPause(st.last)?'▶ Seguir':'⏸ Pausa';p.classList.toggle('on',!!openPause(st.last));if(openPause(st.last))texto='⏸ En pausa desde '+clock(openPause(st.last).desde)}
   $('statusText').textContent=texto;revisaNueva();
 }
 let ultimaPos=0,revisaNueva=()=>{};
