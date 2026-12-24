@@ -783,7 +783,7 @@ document.addEventListener('click',ev=>{
   else if(t.dataset.search)searchPoint(t.dataset.search,t.dataset.q,t);
   else if(t.dataset.use)savePoint(t.dataset.use,{lat:Number(t.dataset.lat),lng:Number(t.dataset.lng)});
   else if(t.id==='recalc'){S.tried.clear();render()}
-  else if(t.dataset.day){S.day=t.dataset.day;S.target=null;S.gate=null;render()}
+  else if(t.dataset.day){S.day=t.dataset.day;S.target=null;S.gate=null;S.jumped=null;render()}
   else if(t.dataset.route){S.route=t.dataset.route;S.target=null;ls.set('route',S.route);render()}
   else if(t.dataset.gap){S.cfg.casa=Number(t.dataset.gap);saveCfg({cfg:{casa:S.cfg.casa}});render()}
   else if(t.dataset.yes){const p=Number(t.dataset.p),r=/_R$/.test(t.dataset.yes);S.win[t.dataset.yes]={from:hhmm(p),to:hhmm(p+(r?Number(S.cfg.despues):Number(S.cfg.colchon))),ok:true};saveWin(t.dataset.yes);render()}
@@ -909,6 +909,7 @@ document.addEventListener('click',ev=>{
   else document.body.dataset.v=t.dataset.tab;
   document.querySelectorAll('[data-tab]').forEach(x=>x.setAttribute('aria-pressed',x.dataset.tab===document.body.dataset.v));
   scrollTo(0,0);
+  if(document.body.dataset.v==='hoy'){S.jumped=null;render()}
 });
 addEventListener('falla',e=>flash(e.detail==='clave'?'La clave de la app no es válida. Vuelve a pegar tu enlace de instalación.':'Sin conexión con el servidor. Trabajas con la última copia; los cambios se envían al volver la señal.','red'));
 addEventListener('sincronizado',()=>quita('red'));
