@@ -1,4 +1,4 @@
-const VERSION='2.0',VERSION_FECHA='23 dic 2026'; /* debe ser igual a la de sw.js */
+const VERSION='2.1',VERSION_FECHA='23 dic 2026'; /* debe ser igual a la de sw.js */
 const CALS=['todos'];
 const DEF={kmL:7,precio:28.8,flex:180,casa:1,colchon:5,antes:60,despues:60,entInf:20,recInf:25,entAud:30,recAud:20,audDesde:'09:00',audHasta:'12:00',huecoCasa:90,cadena:1};
 const LABELS={kmL:'Km por litro (estimado)',precio:'Gasolina, $ por litro',flex:'Ruta B: puedo proponer adelantar entregas hasta (min)',colchon:'Colchón antes de la hora (min)',antes:'Puedo entregar antes (min)',despues:'Puedo recoger después (min)',entInf:'Instalar inflable (min)',recInf:'Recoger inflable (min)',entAud:'Instalar audio (min)',recAud:'Recoger audio (min)',audDesde:'Audio día siguiente, desde',audHasta:'Audio día siguiente, hasta',huecoCasa:'Pasar a casa si sobran (min)',cadena:'Un combo de cada tipo: recogerlo antes de volver a entregarlo (1 sí, 0 no)'};

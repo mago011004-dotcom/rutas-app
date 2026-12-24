@@ -222,7 +222,7 @@ body:not([data-v="semana"]) #semana,body:not([data-v="dinero"]) :is(#dinero,#mas
 .fields{font-size:15px}
 .enc{display:flex;align-items:center;gap:10px;min-height:56px}
 .enc>svg,.enc>img{width:28px;height:28px;flex:none;color:var(--navy)}
-.enc>img{width:42px;height:44px;object-fit:contain}
+.enc>img{width:41px;height:44px;object-fit:contain}
 .enc-t{flex:1;min-width:0}
 #fresh{margin:0;font-size:13px;font-weight:500;color:var(--mut)}
 #fresh.viejo{color:var(--viejo);font-weight:700}
