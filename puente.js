@@ -74,6 +74,7 @@
     try {
       const r = await pedir('guardar', { cambios: lote });
       if (r && r.rechazados && r.rechazados.length) dispatchEvent(new CustomEvent('rechazado', { detail: r.rechazados }));
+      if (r && r.sinNota && r.sinNota.length) dispatchEvent(new CustomEvent('sinnota', { detail: r.sinNota }));
       serie++; espera = 5000;
       cola = cola.slice(lote.length);
       set('cola', cola);

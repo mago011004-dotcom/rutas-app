@@ -1,4 +1,4 @@
-const VERSION='2.3',VERSION_FECHA='24 dic 2026'; /* debe ser igual a la de sw.js */
+const VERSION='2.4',VERSION_FECHA='27 dic 2026'; /* debe ser igual a la de sw.js */
 const CALS=['todos'];
 const DEF={kmL:7,precio:28.8,flex:180,casa:1,colchon:5,antes:60,despues:60,entInf:20,recInf:25,entAud:30,recAud:20,audDesde:'09:00',audHasta:'12:00',huecoCasa:90,cadena:1};
 const LABELS={kmL:'Km por litro (estimado)',precio:'Gasolina, $ por litro',flex:'Ruta B: puedo proponer adelantar entregas hasta (min)',colchon:'Colchón antes de la hora (min)',antes:'Puedo entregar antes (min)',despues:'Puedo recoger después (min)',entInf:'Instalar inflable (min)',recInf:'Recoger inflable (min)',entAud:'Instalar audio (min)',recAud:'Recoger audio (min)',audDesde:'Audio día siguiente, desde',audHasta:'Audio día siguiente, hasta',huecoCasa:'Pasar a casa si sobran (min)',cadena:'Un combo de cada tipo: recogerlo antes de volver a entregarlo (1 sí, 0 no)'};
@@ -121,12 +121,12 @@ function jobFor(ev){
 }
 function saveCobro(j,list,extra={}){
   const p=j.pay,old=S.cobros[j.ev]||{};
-  const rec={negocio:j.biz||old.negocio||'Saltimbanqui',cliente:j.name,equipo:j.gear,fechaEvento:j.eventDate,renta:p.renta,traslado:p.traslado,total:p.total,anticipo:p.anticipo,restaSegunNota:p.due,pendiente:old.pendiente||null,entregado:old.entregado||null,devuelto:old.devuelto||null,recogido:old.recogido||null,refEntrega:old.refEntrega||null,refRecogida:old.refRecogida||null,...extra,pagos:list,updated:Date.now()};
+  const rec={negocio:j.biz||old.negocio||'Saltimbanqui',cliente:j.name,equipo:j.gear,fechaEvento:j.eventDate,renta:p.renta,traslado:p.traslado,total:p.total,anticipo:p.anticipo,restaSegunNota:p.due,pendiente:old.pendiente||null,entregado:old.entregado||null,devuelto:old.devuelto||null,recogido:old.recogido||null,refEntrega:old.refEntrega||null,refRecogida:old.refRecogida||null,cancelado:old.cancelado||null,...extra,pagos:list,updated:Date.now()};
   if(p.due!=null&&p.due-list.reduce((t,x)=>t+x.monto,0)<=0.005)rec.pendiente=null;
   /* Se manda solo lo que cambió, para no pisar lo que anotó el otro teléfono */
   const antes=old.pagos||[],mas=list.filter(p=>!antes.some(x=>x.ts===p.ts)),menos=antes.filter(p=>!list.some(x=>x.ts===p.ts));
   const {pagos:_,...cambio}=rec;
-  for(const k of ['pendiente','entregado','devuelto','recogido','refEntrega','refRecogida'])if((old[k]||null)===rec[k])delete cambio[k];
+  for(const k of ['pendiente','entregado','devuelto','recogido','refEntrega','refRecogida','cancelado'])if((old[k]||null)===rec[k])delete cambio[k];
   if(old.borrados||menos.length)rec.borrados=[...(old.borrados||[]),...menos];
   S.cobros={...S.cobros,[j.ev]:rec};
   ls.set('cobros',S.cobros);
@@ -134,7 +134,30 @@ function saveCobro(j,list,extra={}){
 }
 const addPay=(j,monto,forma)=>saveCobro(j,[...pagos(j.ev),{ts:Date.now(),monto,forma}]);
 
-const ours=e=>/saltimbanqui|ponentia/i.test(e.summary||'')&&!/cancel/i.test(e.summary||'')&&!/^\s*(evento\s+)?cancelado/i.test(plain(e.description));
+const delNegocio=e=>/saltimbanqui|ponentia/i.test(e.summary||'');
+const calCancelado=e=>/cancel/i.test(e.summary||'')||/^\s*(evento\s+)?cancelado/i.test(plain(e.description));
+const ours=e=>delNegocio(e)&&!calCancelado(e)&&!S.cobros[e.id]?.cancelado;
+/* Cancelar: se guarda con los cobros (sirve sin señal y llega al otro teléfono); el servidor pone la nota en el calendario */
+function cancelarRenta(ev,motivo){
+  const j=parseJobs().find(x=>x.ev===ev&&x.kind==='E');if(!j||doneJ(j))return;
+  const st=stateNow();
+  if(st.moving&&st.last.to===j.id){S.logs[S.day]={marks:marks().slice(0,-1),updated:Date.now()};saveLog(S.day)}
+  if(S.target===j.id)S.target=null;
+  saveCobro(j,pagos(ev),{cancelado:{ts:Date.now(),motivo:motivo.trim()},pendiente:null});
+  avisoBreve('Renta cancelada ✓',4000);render();
+}
+function reactivarRenta(ev){
+  const j=jobFor(ev);if(!j)return;
+  S.events=S.events.map(e=>e.id===ev?{...e,summary:e.summary.replace(/\s*-\s*cancelado\s*$/i,''),description:String(e.description||'').replace(/^CANCELADO el (?:(?!<br)[^\n])*(?:\n|<br\s*\/?>){0,2}/,'')}:e);
+  saveCobro(j,pagos(ev),{cancelado:null});avisoBreve('Renta reactivada ✓',4000);render();
+}
+const canceladasApp=()=>Object.entries(S.cobros).filter(([,c])=>c.cancelado);
+function canceladasHtml(day){
+  const app=canceladasApp().filter(([,c])=>c.fechaEvento===day).map(([ev,c])=>({ev,n:c.cliente,m:c.cancelado.motivo}));
+  const cal=S.events.filter(e=>delNegocio(e)&&calCancelado(e)&&(e.start?.dateTime||e.start?.date||'').slice(0,10)===day&&!app.some(a=>a.ev===e.id)).map(e=>({n:(e.summary.split(/\s*[-–—]\s*/)[1]||'').replace(/cancelad[oa]/i,'').trim()||'Renta'}));
+  return [...app,...cal].map(x=>`<div class="cancelada"><span>Cancelado · <b>${esc(x.n)}</b>${x.m?' · '+esc(x.m):''}</span>${x.ev?`<button type="button" data-reactivar="${esc(x.ev)}">Reactivar</button>`:''}</div>`).join('');
+}
+const cancelBtn=j=>j.kind==='E'&&!doneJ(j)?`<button type="button" class="cancelar" data-cancelar="${esc(j.ev)}" aria-label="Cancelar la renta de ${esc(j.name)}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.500" width="16" height="14.500" rx="2.500"/><path d="M4 10h16M8.500 3v4M15.500 3v4M10 13l4 4M14 13l-4 4"/></svg></button>`:'';
 const noHour=()=>S.events.filter(e=>ours(e)&&!e.start?.dateTime&&e.start?.date);
 const sinTraslado=n=>(S.sinTraslado||[]).some(x=>n.toLowerCase().includes(x.toLowerCase()));
 function phoneOf(d){
@@ -146,7 +169,10 @@ function phoneOf(d){
 }
 /* Aviso por WhatsApp: minutos que faltan para llegar. Si ya va en camino a esa parada descuenta lo manejado (sin pausas); si no, cuenta desde el último lugar donde estuvo hoy, o desde casa */
 function etaFor(j){
-  const m=marks(),last=m[m.length-1],plan=view.route?.steps?.find(x=>x.j.id===j.id)?.leg?.min??null;
+  const m=marks(),last=m[m.length-1];
+  /* Después de terminar entregas no se sabe de dónde sale: el aviso va sin minutos */
+  if((last?.type==='camino'?m[m.length-2]:last)?.type==='libre')return null;
+  const plan=view.route?.steps?.find(x=>x.j.id===j.id)?.leg?.min??null;
   if(last?.type==='camino'&&last.to===j.id){
     const est=last.estMin??plan;
     return est==null?null:Math.max(1,est-(Date.now()-last.ts-pausedMs(last))/60000);
@@ -419,7 +445,7 @@ function saveLog(day){
 }
 const pausedMs=(m,end=Date.now())=>(m?.pauses||[]).reduce((t,p)=>t+Math.max(0,Math.min(p.hasta||end,end)-p.desde),0);
 const openPause=m=>m?.pauses?.find(p=>!p.hasta)||null;
-const canPause=st=>canStart()&&!!st.last&&!(st.last.type==='llegue'&&st.last.to==='H');
+const canPause=st=>canStart()&&!!st.last&&st.last.type!=='libre'&&!(st.last.type==='llegue'&&st.last.to==='H');
 const closePauses=(list,ts)=>list.map((m,i)=>i===list.length-1&&openPause(m)?{...m,pauses:m.pauses.map(p=>p.hasta?p:{...p,hasta:ts})}:m);
 function togglePause(){
   const list=marks(),last=list[list.length-1];if(!last||!canPause(stateNow()))return;
@@ -440,7 +466,7 @@ function soloCard(j){
   const c=S.cobros[j.ev]||{},pick=j.kind==='R',done=pick?!!c.devuelto:delivered(j.ev),today=realToday();
   const open=S.day<=today||canStart(),waiting=pick&&!delivered(j.ev);
   const label=!open?'Se activa el '+dayLabel(S.day):waiting?'Primero marca la entrega':pick?'Marcar devuelto':'Marcar entregado';
-  return `<article class="stop ${done?'done':''}"><div class="top"><span class="time">${hhmm(j.sched)}</span><span class="tag ${done?'fin':'home'}">${done?(pick?'Devuelto ✓':'Entregado ✓'):'Sin traslado'}</span></div><div class="name">${esc(j.name)}</div><span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span><div class="sub">${pick?'Te regresa el equipo':'Pasa por el equipo'} en casa o cerca. No cuenta en la ruta ni en gasolina.</div>${payBox(j)}${j.note?`<details data-note="${esc(j.id)}"><summary class="sub">Ver nota completa del evento</summary><div class="nota">${esc(j.note)}</div></details>`:''}${done?`<button type="button" data-solo="${esc(j.id)}" data-off="1">Quitar marca</button>`:`<button type="button" class="hecho" data-solo="${esc(j.id)}" ${open&&!waiting?'':'disabled'}>${label}</button>`}</article>`;
+  return `<article class="stop ${done?'done':''}"><div class="top"><span class="time">${hhmm(j.sched)}</span><span class="tag ${done?'fin':'home'}">${done?(pick?'Devuelto ✓':'Entregado ✓'):'Sin traslado'}</span></div><div class="name">${esc(j.name)}</div><div class="row marca"><span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span>${cancelBtn(j)}</div><div class="sub">${pick?'Te regresa el equipo':'Pasa por el equipo'} en casa o cerca. No cuenta en la ruta ni en gasolina.</div>${payBox(j)}${j.note?`<details data-note="${esc(j.id)}"><summary class="sub">Ver nota completa del evento</summary><div class="nota">${esc(j.note)}</div></details>`:''}${done?`<button type="button" data-solo="${esc(j.id)}" data-off="1">Quitar marca</button>`:`<button type="button" class="hecho" data-solo="${esc(j.id)}" ${open&&!waiting?'':'disabled'}>${label}</button>`}</article>`;
 }
 function pendBox(stops){
   const list=Object.keys(S.cobros).filter(ev=>isPending(ev)&&!stops.some(j=>j.ev===ev)).map(jobFor).filter(j=>j&&owed(j)!==0);
@@ -577,7 +603,7 @@ function render(){
   $('test').hidden=!S.estado.prueba;
   const jobs=parseJobs(),today=isoDay(new Date());
   const since=new Date();since.setDate(since.getDate()-2);
-  const days=[...new Set([today,...jobs.map(j=>j.date),...noHour().map(e=>e.start.date)])].filter(d=>d>=today).sort();
+  const days=[...new Set([today,...jobs.map(j=>j.date),...noHour().map(e=>e.start.date),...canceladasApp().map(([,c])=>c.fechaEvento)])].filter(d=>d>=today).sort();
   if(!days.includes(S.day))S.day=today;
   const scroll=$('days').scrollLeft;
   $('days').innerHTML=days.map(d=>`<button type="button" data-day="${d}" class="${d===today?'today':''}" aria-pressed="${d===S.day}">${d===today?'Hoy · ':''}${esc(dayLabel(d))}</button>`).join('');
@@ -586,7 +612,7 @@ function render(){
   const stops=jobs.filter(j=>j.date===S.day).sort((a,b)=>a.sched-b.sched);
   if(!stops.length){
     view={order:[],names:{},pauses:new Set()};$('routes').innerHTML='';$('capture').innerHTML='';$('capture').dataset.html='';
-    $('advice').innerHTML=noHourBox()+pendBox([]);$('list').innerHTML=`<p class="note">${S.day===today?'Hoy no tienes entregas ni recolecciones.':'Sin entregas ni recolecciones ese día.'} Arriba puedes consultar los siguientes días.</p>`;
+    $('advice').innerHTML=noHourBox()+pendBox([]);$('list').innerHTML=`<p class="note">${S.day===today?'Hoy no tienes entregas ni recolecciones.':'Sin entregas ni recolecciones ese día.'} Arriba puedes consultar los siguientes días.</p>`+canceladasHtml(S.day);
     $('plan').hidden=true;$('msgsBox').hidden=true;renderBar(null);renderStats(jobs);renderSemana(jobs);renderDinero(jobs);return;
   }
   const routed=stops.filter(j=>!j.solo),solos=stops.filter(j=>j.solo);
@@ -646,10 +672,11 @@ function render(){
     const k=order.indexOf(j),fin=doneJ(j),now=!!cur&&cur.id===j.id;
     const st=stateNow(),aqui=now&&(st.visited.has(j.id)||nextTarget(st)===j.id),yendo=st.moving&&st.last.to===j.id,avisa=live&&!fin&&(yendo||!st.visited.has(j.id));
     const botones=[aqui?'':`<a class="link" data-nav="${esc(j.id)}" target="_blank" rel="noopener" href="${mapsUrl(j.maps)}">Navegar al evento</a>`,live&&!fin&&!now?`<button type="button" data-pick="${esc(j.id)}">Elegir como siguiente</button>`:'',avisa&&j.phone&&!yendo?`<a class="link" data-wa="${esc(j.id)}" target="_blank" rel="noopener" href="${waHref(j)}">Avisar por WhatsApp</a>`:''].join('');
-    html.push(`<article id="c_${esc(j.id)}" class="stop c${k%10} ${fin?'done':''} ${fin&&isPending(j.ev)?'debe':''} ${now?'now':''}"><div class="top"><div class="quien"><span class="time"><span class="num">${k+1}</span>${s?hhmm(s.arrive):hhmm(j.sched)}</span><div class="name">${esc(j.name)}</div></div>${fin?`<span class="tag fin">${j.kind==='E'?'Entregado ✓':'Recogido ✓'}</span>`:stkHtml(j)}</div><div class="row marca">${now?'<span class="tag ahora">Ahora</span>':''}<span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span></div><div class="addr">${esc(j.full||j.maps)}</div>${!fin&&esAprox(j)?'<div class="warn">Ubicación aproximada: la distancia puede estar mal. Corrígela en “Corregir ubicación aproximada”.</div>':''}<div class="sub">${j.kind==='E'?'Entregar':'Recoger'} de ${hhmm(win[0])} a ${hhmm(win[1])} · ${j.svc} min en sitio</div>${flag}${s?.late?`<div class="warn">Llegarías ${dur(s.late)} tarde</div>`:''}${payBox(j,live)}${botones?`<div class="row">${botones}</div>`:''}${avisa&&!j.phone?'<div class="sub">Sin celular para avisar por WhatsApp: agrega “Cel: 442…” en el evento del calendario.</div>':''}${live?finishBox(j):''}${S.win[j.id]?`<button type="button" data-unwin="${esc(j.id)}">Quitar horario especial</button>`:''}${j.note?`<details data-note="${esc(j.id)}" ${openNote.includes(j.id)?'open':''}><summary class="sub">Ver nota completa</summary><div class="nota">${esc(j.note)}</div></details>`:''}</article>`);
+    html.push(`<article id="c_${esc(j.id)}" class="stop c${k%10} ${fin?'done':''} ${fin&&isPending(j.ev)?'debe':''} ${now?'now':''}"><div class="top"><div class="quien"><span class="time"><span class="num">${k+1}</span>${s?hhmm(s.arrive):hhmm(j.sched)}</span><div class="name">${esc(j.name)}</div></div>${fin?`<span class="tag fin">${j.kind==='E'?'Entregado ✓':'Recogido ✓'}</span>`:stkHtml(j)}</div><div class="row marca">${now?'<span class="tag ahora">Ahora</span>':''}<span class="biz ${j.biz==='Ponentia'?'pon':''}">${j.biz}</span>${cancelBtn(j)}</div><div class="addr">${esc(j.full||j.maps)}</div>${!fin&&esAprox(j)?'<div class="warn">Ubicación aproximada: la distancia puede estar mal. Corrígela en “Corregir ubicación aproximada”.</div>':''}<div class="sub">${j.kind==='E'?'Entregar':'Recoger'} de ${hhmm(win[0])} a ${hhmm(win[1])} · ${j.svc} min en sitio</div>${flag}${s?.late?`<div class="warn">Llegarías ${dur(s.late)} tarde</div>`:''}${payBox(j,live)}${botones?`<div class="row">${botones}</div>`:''}${avisa&&!j.phone?'<div class="sub">Sin celular para avisar por WhatsApp: agrega “Cel: 442…” en el evento del calendario.</div>':''}${live?finishBox(j):''}${S.win[j.id]?`<button type="button" data-unwin="${esc(j.id)}">Quitar horario especial</button>`:''}${j.note?`<details data-note="${esc(j.id)}" ${openNote.includes(j.id)?'open':''}><summary class="sub">Ver nota completa</summary><div class="nota">${esc(j.note)}</div></details>`:''}</article>`);
   }
   if(r?.back)html.push(`<div class="leg">Regreso a casa: ${r.back.km.toFixed(1)} km · ${dur(r.back.min)} · llegas ${hhmm(r.end)}</div>`);
   if(solos.length)html.push('<h2>Sin traslado</h2>',...solos.map(soloCard));
+  html.push(canceladasHtml(S.day));
   const ae=document.activeElement;
   if(!(ae&&ae.tagName==='INPUT'&&$('list').contains(ae)))$('list').innerHTML=html.join('');
   renderBar(cur);renderStats(jobs);renderSemana(jobs);renderDinero(jobs);
@@ -667,14 +694,14 @@ function nextTarget(st){
   if(back&&!blocked(back)&&st.visited.has(back.id)&&st.last?.to!==back.id)return S.target;
   const n=view.order.find(j=>!st.visited.has(j.id)&&!blocked(j));
   if(n)return pauseDue(n.id,st)?'H':n.id;
-  return st.last&&!atHome?'H':null;
+  return st.last&&!atHome&&st.last.type!=='libre'?'H':null;
 }
 const mapsUrl=q=>'https://www.google.com/maps/dir/?api=1&travelmode=driving&destination='+encodeURIComponent(q);
 const destino=id=>id==='H'?S.homeAddr:view.order.find(j=>j.id===id)?.maps;
 function renderBar(cur){
   const live=canStart(),b=$('main'),st=stateNow();
   $('bar').hidden=false;
-  for(const id of ['undo','pausaCasa','aviso','gate','sim','otra','avisar'])$(id).hidden=true;
+  for(const id of ['undo','pausaCasa','aviso','gate','sim','otra','avisar','acaba'])$(id).hidden=true;
   b.hidden=!live||!view.order.length;b.disabled=false;b.dataset.act='';b.dataset.to='';
   if(!view.order.length||!live){$('statusText').textContent=view.order.length?'Solo consulta: el registro se activa el día del evento':'';return}
   const left=view.order.filter(j=>!doneJ(j)).length;
@@ -697,7 +724,15 @@ function renderBar(cur){
     if(n==='H')pon('camino','H','Regresar a casa','');
     else if(n){const j=view.order.find(x=>x.id===n);pon('camino',n,'Navegar a '+j.name.split(' ')[0],det(j))}
     else if(cur){pon('camino',cur.id,'Navegar a '+cur.name.split(' ')[0],det(cur))}
-    else{b.innerHTML='<span>Día terminado ✓</span>';b.disabled=true;texto='Todas las paradas cerradas'}
+    if(st.last?.type==='libre')texto=`Terminaste entregas ${clock(st.last.ts)}`+(left?` · te falta${left>1?'n':''} ${left}`:'');
+    if(!n&&!cur){b.innerHTML='<span>Día terminado ✓</span>';b.disabled=true;texto=st.last?.type==='libre'?'Jornada terminada '+clock(st.last.ts):'Todas las paradas cerradas'}
+  }
+  /* Terminar sin volver a casa: al tocar regreso a casa, sin paradas pendientes o con 60 min o más antes de la siguiente salida */
+  const enCasa=st.last?.type==='llegue'&&st.last.to==='H',sig=b.dataset.to,sale=view.route?.steps.find(x=>x.j.id===sig)?.depart,ahora=new Date();
+  const hueco=sale!=null&&sale-(ahora.getHours()*60+ahora.getMinutes())>=60;
+  if(st.last&&st.last.type!=='libre'&&!enCasa&&b.dataset.act!=='cobrar'&&(sig==='H'||(!st.moving&&(!left||hueco)))){
+    $('acaba').hidden=false;
+    $('acaba').innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12.500l2.700 2.700L16 9.500"/></svg><span>'+(left?'Terminar entregas por ahora':'Terminar jornada')+'</span>';
   }
   if(canPause(st)){const p=$('pausaCasa');p.hidden=false;p.textContent=openPause(st.last)?'▶ Seguir':'⏸ Pausa';p.classList.toggle('on',!!openPause(st.last));if(openPause(st.last))texto='⏸ En pausa desde '+clock(openPause(st.last).desde)}
   $('statusText').textContent=texto;revisaNueva();
@@ -719,11 +754,11 @@ function renderStats(jobs){
       const x=m[i],y=m[i+1];if(!y)continue;
       const held=pausedMs(x,y.ts)/60000,min=(y.ts-x.ts)/60000-held;
       const T=tot[day]=tot[day]||{drive:0,site:0,km:0,held:0};
-      if((x.type==='camino'&&y.type==='llegue')||(x.type==='llegue'&&y.type==='camino'&&x.to!=='H'))T.held+=held;
+      if((x.type==='camino'&&y.type==='llegue')||(x.type==='llegue'&&y.type!=='llegue'&&x.to!=='H'))T.held+=held;
       if(x.type==='camino'&&y.type==='llegue'){T.drive+=min;T.km+=x.km||0}
-      if(x.type==='llegue'&&y.type==='camino'&&x.to!=='H')T.site+=min;
+      if(x.type==='llegue'&&y.type!=='llegue'&&x.to!=='H')T.site+=min;
       if(x.type==='camino'&&y.type==='llegue')rows.push([day,'Manejo',x.label,clock(x.ts),dur(min),x.estMin?dur(x.estMin):'—',x.km?x.km.toFixed(1):'—',held?dur(held):'—']);
-      if(x.type==='llegue'&&y.type==='camino'&&x.to!=='H'){rows.push([day,'En sitio',x.label,clock(x.ts),dur(min),x.svc?dur(x.svc):'—','',held?dur(held):'—']);const k=x.cat||'otro';(agg[k]=agg[k]||[]).push(min)}
+      if(x.type==='llegue'&&y.type!=='llegue'&&x.to!=='H'){rows.push([day,'En sitio',x.label,clock(x.ts),dur(min),x.svc?dur(x.svc):'—','',held?dur(held):'—']);const k=x.cat||'otro';(agg[k]=agg[k]||[]).push(min)}
     }
   }
   const avg=Object.entries(agg).map(([k,v])=>`${esc(k)}: ${dur(v.reduce((a,b)=>a+b,0)/v.length)} (${v.length})`).join(' · ');
@@ -833,6 +868,15 @@ document.addEventListener('click',ev=>{
     if(!f||!to||mins(to)<mins(f)){flash('La hora “hasta” debe ser igual o posterior a “desde”.');return}
     S.win[id]={from:f,to};document.activeElement.blur();saveWin(id);render();
   }
+  else if(t.dataset.cancelar){
+    const j=parseJobs().find(x=>x.ev===t.dataset.cancelar);if(!j)return;
+    $('dcTit').textContent='¿Cancelar la renta de '+j.name+'?';$('dcSub').textContent=j.gear+' · '+dayLabel(j.eventDate)+', '+hhmm(j.sched);
+    $('dcMotivo').value='';$('dcSi').dataset.ev=j.ev;S.dcAbre=Date.now();$('dlgCancel').showModal();$('dcNo').focus();
+  }
+  else if(t.id==='dcNo')$('dlgCancel').close();
+  else if(t.id==='dcSi'){if(Date.now()-S.dcAbre<500)return;$('dlgCancel').close();cancelarRenta(t.dataset.ev,$('dcMotivo').value)}
+  else if(t.dataset.reactivar)reactivarRenta(t.dataset.reactivar);
+  else if(t.id==='acaba'){t.blur();S.target=null;addMark({ts:Date.now(),type:'libre',to:'L',label:'Fin de entregas'})}
   else if(t.dataset.pausa){t.blur();togglePause()}
   else if(t.id==='sim'){S.sim=S.day;S.target=null;render()}
   else if(t.id==='undo'){S.gate=null;S.logs[S.day]={marks:marks().slice(0,-1),updated:Date.now()};S.target=null;saveLog(S.day);render()}
@@ -947,7 +991,9 @@ document.addEventListener('click',ev=>{
 addEventListener('falla',e=>flash(e.detail==='clave'?'La clave de la app no es válida. Vuelve a pegar tu enlace de instalación.':'Sin conexión con el servidor. Trabajas con la última copia; los cambios se envían al volver la señal.','red'));
 addEventListener('sincronizado',()=>quita('red'));
 addEventListener('rechazado',()=>flash('El servidor no aceptó un cambio. Avísale a Tecnología.','ojo'));
+addEventListener('sinnota',e=>flash('El cambio de '+e.detail.join(', ')+' quedó en la app, pero no pude anotarlo en el calendario. Anótalo ahí a mano.','ojo'));
 addEventListener('cola',pintaEstado);
+$('dlgCancel').querySelector('form').addEventListener('submit',e=>e.preventDefault());
 $('instalar').hidden=window.puente.configurado();
 $('conectar').addEventListener('click',()=>{
   let ok=false;try{const h=new URLSearchParams(new URL($('enlace').value.trim()).hash.slice(1));ok=window.puente.configurar(h.get('u'),h.get('k'))}catch(e){}

@@ -289,3 +289,34 @@ body:not([data-v="semana"]) #semana,body:not([data-v="dinero"]) :is(#dinero,#mas
 #version{text-align:center;font-size:13px;color:var(--mut);margin:0}
 .stop.now .fin.cobro .pendbtn,.fin.cobro .pendbtn{border-color:var(--bad);color:var(--bad);background:var(--caja)}
 #pausaCasa.on{background:#fbc00e;border-color:#fbc00e;color:#2b2000}
+
+/* ---------- 2.4: cancelar renta y terminar jornada (especificación del CMO, 27 dic 2026) ---------- */
+.marca{flex-wrap:nowrap}
+/* Cancelar renta */
+.stop .marca button.cancelar{width:44px;height:44px;min-height:44px;margin:-9px -11px -9px auto;padding:0;border:0;background:transparent;color:var(--mut);display:grid;place-items:center;flex:none}
+.stop .marca button.cancelar:active{background:var(--soft)}
+.cancelar svg{width:22px;height:22px}
+#dlgCancel{width:min(360px,calc(100vw - 32px));margin:auto;padding:20px;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--fg);box-shadow:0 16px 40px rgba(0,0,0,.35)}
+#dlgCancel::backdrop{background:rgba(10,20,40,.6)}
+#dlgCancel form{display:flex;flex-direction:column;gap:12px}
+#dlgCancel h2{margin:0;font-size:20px;font-weight:800;line-height:1.25;text-transform:none;letter-spacing:0}
+#dlgCancel p{margin:0;font-size:15px}
+#dlgCancel label{font-size:15px;font-weight:600}
+#dlgCancel .dc-nota{font-size:13px;color:var(--mut)}
+#dcMotivo{width:100%;min-height:48px;padding:8px 12px;border:1px solid var(--mut);border-radius:10px;background:var(--bg);font-size:16px}
+.dc-bot{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:4px}
+.dc-bot button{min-height:52px;padding:6px 8px}
+#dcSi{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:700}
+:root[data-theme="dark"] #dcSi{color:#0b1a33}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #dcSi{color:#0b1a33}}
+.cancelada{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:2px 6px 2px 14px;border-radius:12px;background:#F1F3F6;color:#4B5563;font-size:15px}
+.cancelada span{min-width:0;overflow-wrap:anywhere}
+.cancelada button{min-height:44px;border:0;padding:4px 8px;color:inherit;text-decoration:underline;flex:none}
+:root[data-theme="dark"] .cancelada{background:#1A2230;color:#C4CBD6}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) .cancelada{background:#1A2230;color:#C4CBD6}}
+
+/* Terminar jornada */
+#acaba{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:48px;margin-bottom:6px;padding:6px 12px;border:1.5px solid var(--navy);border-radius:10px;background:var(--card);color:var(--fg);font-size:15px;font-weight:600}
+#acaba svg{width:20px;height:20px;flex:none}
+#acaba:active{background:var(--soft)}
+body:not([data-v="hoy"]) #acaba{display:none!important}
